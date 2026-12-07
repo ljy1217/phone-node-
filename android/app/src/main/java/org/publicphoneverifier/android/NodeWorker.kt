@@ -18,12 +18,9 @@ import kotlinx.coroutines.withContext
 internal class NodeWorker(app: Context, params: WorkerParameters) : CoroutineWorker(app, params) {
     @Volatile private var activeTask: FutureTask<*>? = null
 
-    override fun onStopped() {
-        activeTask?.cancel(true)
-        super.onStopped()
-    }
-
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        // When WorkManager stops this worker the coroutine is cancelled; also cancel the blocking task.
+        coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { activeTask?.cancel(true) }
         val prefs = applicationContext.getSharedPreferences("node_status_v1", Context.MODE_PRIVATE)
         try {
             val ready = NodeConfig.load(applicationContext)
@@ -60,9 +57,10 @@ internal class NodeWorker(app: Context, params: WorkerParameters) : CoroutineWor
             prefs.edit().putString("countDay", today).putInt("count", count).apply()
             if (failure != null) return@withContext result(prefs, "중단", failure, keyInfo.hardware)
             val (verification, _) = task.get()
-            val saved = if (verification.status == core.ResultStatus.VERIFIED && verification.record != null) {
-                val signature = signer.signRecord(verification.record)
-                RecordStore(applicationContext).save(verification.record, signature, keyInfo.hardware, System.currentTimeMillis())
+            val rec = verification.record
+            val saved = if (verification.status == core.ResultStatus.VERIFIED && rec != null) {
+                val signature = signer.signRecord(rec)
+                RecordStore(applicationContext).save(rec, signature, keyInfo.hardware, System.currentTimeMillis())
                 "확인 완료"
             } else "검증 미완료"
             result(prefs, saved, verification.reasons.joinToString(", ").ifBlank { verification.status.name }, keyInfo.hardware)
