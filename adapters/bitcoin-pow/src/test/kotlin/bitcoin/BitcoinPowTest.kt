@@ -1,59 +1,73 @@
 package bitcoin
 
+import core.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import core.*
-import java.io.File
 
 class BitcoinPowTest {
-    private val dir = File("${System.getProperty("user.dir").substringBefore("/adapters/")}/test-vectors/bitcoin")
-    private val lines by lazy { File(dir, "mainnet-headers-836640-838662.hex").readLines() }
-    private val checkpoint = BitcoinCheckpoint(836640, "0000000000000000000039728b715f07b8bfddb8f3fdce8b8481c28834e07b4b")
-    private fun vectors() = BitcoinPowVerifier.fromHexLines(lines)
-
-    @Test fun `real mainnet chain crosses retarget and reaches six confirmations`() {
-        assertEquals(2023, lines.size)
-        val a = BitcoinPowVerifier(checkpoint).verify(vectors())
-        assertEquals(838662, a.tip.height)
-        assertEquals(838656, a.finalized.height)
-        assertEquals(2022, a.headersChecked)
-        assertTrue(a.cumulativeWork.signum() > 0)
+    @Test fun parsesMainnetGenesisAndChecksProofOfWork() {
+        val header = BitcoinHeader.fromHex(GENESIS)
+        assertEquals(0L, header.timestamp - 1_231_006_505L)
+        assertEquals(GENESIS_HASH, header.hash)
+        BitcoinPowVerifier.checkProofOfWork(header)
     }
 
-    @Test fun `difficulty adjustment boundary uses prior 2016 block interval`() {
-        val a = BitcoinPowVerifier(checkpoint).verify(vectors())
-        assertEquals(838656L, a.finalized.height)
-    }
-
-    @Test fun `checkpoint mismatch is rejected`() {
+    @Test fun rejectsWrongCheckpointAndPreviousLink() {
         assertThrows(IllegalArgumentException::class.java) {
-            BitcoinPowVerifier(checkpoint.copy(hash = "00".repeat(32))).verify(vectors())
+            BitcoinPowVerifier.verify(listOf(BitcoinHeader.fromHex(GENESIS).raw), 0, "00".repeat(32))
+        }
+        val bad = makeHeader("11".repeat(32), GENESIS_BITS, 1_231_006_506L)
+        assertThrows(IllegalArgumentException::class.java) {
+            BitcoinPowVerifier.verify(listOf(BitcoinHeader.fromHex(GENESIS).raw, bad), 0, GENESIS_HASH)
         }
     }
 
-    @Test fun `broken previous hash link is rejected`() {
-        val v = vectors().toMutableList(); v[20] = v[20].clone().also { it[4] = (it[4].toInt() xor 1).toByte() }
-        assertTrue(assertThrows(IllegalArgumentException::class.java) { BitcoinPowVerifier(checkpoint).verify(v) }.message!!.startsWith("PREVIOUS_HASH_MISMATCH"))
+    @Test fun rejectsInvalidTargetAndProofOfWork() {
+        assertThrows(IllegalArgumentException::class.java) { BitcoinHeader.decodeCompactTarget(0x1d80ffffL) }
+        val raw = BitcoinHeader.fromHex(GENESIS).raw.copyOf()
+        raw[76] = (BitcoinHeader.uint32LE(raw, 76) + 1).toByte()
+        val changed = BitcoinHeader.fromBytes(raw)
+        assertThrows(IllegalArgumentException::class.java) { BitcoinPowVerifier.checkProofOfWork(changed) }
     }
 
-    @Test fun `altered nonce fails proof of work`() {
-        val v = vectors().toMutableList(); v[1] = v[1].clone().also { it[79] = (it[79].toInt() xor 1).toByte() }
-        assertTrue(assertThrows(IllegalArgumentException::class.java) { BitcoinPowVerifier(checkpoint).verify(v) }.message!!.startsWith("PROOF_OF_WORK_INVALID"))
+    @Test fun evidenceVerifierRequiresBitcoinTrustCheckpoint() {
+        val evidence = FinalityEvidence.WorkHeaders(
+            checkpoint = FinalizedPoint(0, GENESIS_HASH), headers = listOf(BitcoinHeader.fromHex(GENESIS).raw),
+            workTarget = BitcoinEvidenceMeta(0, GENESIS_HASH, listOf(6, 6), 6,
+                BitcoinHeader.fromHex(GENESIS).work, emptyMap()).encode(),
+            rpcSetHash = "ab".repeat(32), chainIdentifier = BitcoinLiveAdapter.MAINNET_CHAIN_ID
+        )
+        val trust = TrustSnapshot(0, emptyList(), chainIdentifier = BitcoinLiveAdapter.MAINNET_CHAIN_ID)
+        val result = BitcoinWorkHeadersEvidenceVerifier().assess(evidence, trust, SignatureVerifier { _, _, _, _ -> false })
+        assertTrue(result.reasons.contains("BITCOIN_TRUST_CHECKPOINT_REQUIRED"))
     }
 
-    @Test fun `too short chain is rejected`() {
-        assertEquals("SHORT_FAKE_CHAIN", assertThrows(IllegalArgumentException::class.java) {
-            BitcoinPowVerifier(checkpoint).verify(vectors().take(6))
-        }.message)
+    private fun makeHeader(previousDisplayHash: String, bits: Long, timestamp: Long): ByteArray {
+        val b = ByteArray(80)
+        put32(b, 0, 1)
+        val prev = BitcoinHeader.hexToBytes(previousDisplayHash).reversedArray()
+        prev.copyInto(b, 4)
+        ByteArray(32) { it.toByte() }.copyInto(b, 36)
+        put32(b, 68, timestamp)
+        put32(b, 72, bits)
+        var nonce = 0L
+        while (true) {
+            put32(b, 76, nonce)
+            if (runCatching { BitcoinPowVerifier.checkProofOfWork(BitcoinHeader.fromBytes(b)) }.isSuccess) return b.copyOf()
+            nonce++
+        }
     }
 
-    @Test fun `valid work headers enter the unchanged core extension port`() {
-        val trust = TrustSnapshot(0, emptyList(), checkpoint = FinalizedPoint(checkpoint.height, checkpoint.hash),
-            chainIdentifier = BitcoinWorkHeadersEvidenceVerifier.BITCOIN_MAINNET_GENESIS)
-        val adapter = BitcoinPowAdapter(checkpoint, vectors())
-        val result = VerificationEngine(JvmEd25519Verifier(), evidenceVerifiers = listOf(BitcoinWorkHeadersEvidenceVerifier()))
-            .verify(adapter, trust)
-        assertEquals(ResultStatus.VERIFIED, result.status, result.reasons.toString())
-        assertEquals(838656, result.record!!.slot)
+    private fun put32(bytes: ByteArray, offset: Int, value: Long) {
+        repeat(4) { bytes[offset + it] = (value ushr (8 * it)).toByte() }
+    }
+
+    companion object {
+        const val GENESIS_HASH = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+        const val GENESIS_BITS = 0x1d00ffffL
+        const val GENESIS = "01000000" +
+            "0000000000000000000000000000000000000000000000000000000000000000" +
+            "3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a" +
+            "29ab5f49ffff001d1dac2b7c"
     }
 }

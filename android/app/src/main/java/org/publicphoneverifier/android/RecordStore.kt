@@ -13,10 +13,10 @@ import java.util.Base64
 internal class RecordStore(context: Context, private val verifySignature: (ByteArray, ByteArray) -> Boolean = DeviceSigner()::verifyPersisted) {
     private val file = AtomicFile(File(context.filesDir, "attestation-v1.json"))
     data class Saved(val slot: Long, val blockHash: String, val status: String, val checkedAt: Long,
-                     val keyKind: String, val signature: String, val canonicalHash: String)
+                     val keyKind: String, val signature: String, val canonicalHash: String, val chainIdentifier: String)
 
-    @Synchronized fun read(): Saved? {
-        if (!file.baseFile.exists()) return null
+    fun read(): Saved? = synchronized(LOCK) {
+        if (!file.baseFile.exists()) return@synchronized null
         val bytes = file.openRead().use { it.readBytes() }
         val j = JSONObject(bytes.toString(Charsets.UTF_8))
         val canonical = Base64.getDecoder().decode(j.getString("canonical"))
@@ -24,16 +24,16 @@ internal class RecordStore(context: Context, private val verifySignature: (ByteA
         val signature = Base64.getDecoder().decode(j.getString("signature"))
         require(verifySignature(canonical, signature)) { "STORE_SIGNATURE_INVALID" }
         val canonicalLines = canonical.toString(Charsets.UTF_8).split('\n')
-        require(canonicalLines.size >= 6 && canonicalLines[0] == j.getLong("slot").toString() &&
+        require(canonicalLines.size >= 8 && canonicalLines[0] == j.getLong("slot").toString() &&
             canonicalLines[1] == j.getString("blockHash") && canonicalLines[5] == j.getString("status").lowercase()) {
             "STORE_METADATA_MISMATCH"
         }
         require(j.getLong("slot") >= 0 && j.getString("blockHash").isNotBlank()) { "STORE_RECORD_INVALID" }
-        return Saved(j.getLong("slot"), j.getString("blockHash"), j.getString("status"), j.getLong("checkedAt"),
-            j.getString("keyKind"), j.getString("signature"), j.getString("canonicalHash"))
+        Saved(j.getLong("slot"), j.getString("blockHash"), j.getString("status"), j.getLong("checkedAt"),
+            j.getString("keyKind"), j.getString("signature"), j.getString("canonicalHash"), canonicalLines[7])
     }
 
-    @Synchronized fun save(record: AttestationRecord, signature: ByteArray, keyKind: String, checkedAt: Long) {
+    fun save(record: AttestationRecord, signature: ByteArray, keyKind: String, checkedAt: Long) = synchronized(LOCK) {
         require(record.status == ResultStatus.VERIFIED) { "ONLY_VERIFIED_RECORDS_MAY_BE_STORED" }
         val prior = read()
         SlotGuard.requireAdvance(prior?.slot, record.slot)
@@ -47,6 +47,7 @@ internal class RecordStore(context: Context, private val verifySignature: (ByteA
         catch (t: Throwable) { file.failWrite(out); throw t }
     }
     private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+    companion object { private val LOCK = Any() }
 }
 
 internal object SlotGuard {

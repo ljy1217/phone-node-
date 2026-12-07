@@ -17,11 +17,10 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
-kotlin { jvmToolchain(17) }
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":solana-compatible"))
+    if (rootProject.findProject(":bitcoin-pow") != null) implementation(project(":bitcoin-pow"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
@@ -29,3 +28,5 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
+
+kotlin { jvmToolchain(17) }
