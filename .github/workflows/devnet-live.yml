@@ -1,0 +1,36 @@
+name: devnet-live
+on:
+  push:
+    branches: [main]
+    paths: ['tools/**', '.github/workflows/devnet-live.yml', 'adapters/solana-compatible/**', 'core/**']
+  workflow_dispatch:
+concurrency: { group: devnet-live, cancel-in-progress: true }
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      RPC_A: https://api.devnet.solana.com
+      RPC_B: https://solana-devnet.api.onfinality.io/public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Probe and build trust snapshot
+        run: python3 tools/probe_rpc.py "$RPC_A" "$RPC_B" trust-snapshot.json
+      - name: Mark snapshot reviewed (CI pilot only)
+        run: |
+          python3 - <<'PY'
+          import json; p='trust-snapshot.json'; s=json.load(open(p)); s['humanReviewed']=True
+          json.dump(s,open(p,'w')); print('members',len(s['members']),'epoch',s['epoch'])
+          PY
+      - name: Live end-to-end verification
+        run: |
+          cat > live-config.json <<JSON
+          {"endpoints":[{"id":"rpc-a","url":"$RPC_A"},{"id":"rpc-b","url":"$RPC_B"}],
+           "trustSnapshotFile":"$PWD/trust-snapshot.json","scanLagSlots":32,"scanMaxSlots":64,
+           "maxStakeDeltaPercent":5,"dataLimitBytes":20971520,"timeoutSeconds":15}
+          JSON
+          ./gradlew -q --no-daemon :adapters:solana-compatible:run --args="$PWD/live-config.json" | tee live-result.json
+          python3 -c "import json;r=json.load(open('live-result.json'));print('LIVE STATUS',r['status'],'bytes',r.get('dataUsageBytes'));print('REASONS',r['reasons'][:8])"

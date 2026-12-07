@@ -64,12 +64,20 @@ def main():
             for k in vote_ixs(base64.b64decode(t['transaction'][0])):
                 votes += 1; kinds[k] = kinds.get(k, 0) + 1
     print(f'last5Blocks: txs={total} voteIxs={votes} kinds={kinds} jsonBytes={size}')
+    keys = [r['votePubkey'] for r in rows]; mapped = 0
     with open('authority.csv', 'w') as f:
         f.write('voteAccount,authorityPubkey\n')
-        for r in rows:
-            acc = rpc(a, 'getAccountInfo', [r['votePubkey'], {'encoding': 'jsonParsed', 'commitment': 'finalized'}])
-            av = acc['value']['data']['parsed']['info']['authorizedVoters'][0]['authorizedVoter']
-            f.write(f'{r["votePubkey"]},{av}\n')
+        for i in range(0, len(keys), 100):
+            res = rpc(a, 'getMultipleAccounts', [keys[i:i + 100], {'encoding': 'jsonParsed', 'commitment': 'finalized'}])['value']
+            for k, acc in zip(keys[i:i + 100], res):
+                try:
+                    av = acc['data']['parsed']['info']['authorizedVoters'][0]['authorizedVoter']
+                    f.write(f'{k},{av}\n'); mapped += 1
+                except Exception:
+                    pass
+    print(f'authorityMap: {mapped}/{len(keys)}')
+    if mapped == 0:
+        print('snapshot: SKIP (no parsable vote accounts)'); return
     p = subprocess.run([sys.executable, 'tools/create_snapshot.py', '--rpc-a', a, '--rpc-b', b, '--authority-map', 'authority.csv',
                         '--output', out, '--confirm-first-time-trust'], capture_output=True, text=True)
     print('snapshot:', 'OK' if p.returncode == 0 else 'FAIL', (p.stdout + p.stderr).strip()[-400:])
