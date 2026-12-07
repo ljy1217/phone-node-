@@ -65,12 +65,14 @@ def main():
     print(f'recentBlocks={len(slots)}')
     total = votes = 0; kinds = {}; size = 0
     for sl in slots[-5:]:
-        blk = rpc(a, 'getBlock', [sl, {'commitment': 'finalized', 'encoding': 'base64', 'transactionDetails': 'full', 'rewards': False, 'maxSupportedTransactionVersion': 0}])
+        blk = rpc(a, 'getBlock', [sl, {'commitment': 'finalized', 'encoding': 'base64', 'transactionDetails': 'full', 'rewards': False, 'maxSupportedTransactionVersion': 1}])
         if not blk: print(f'slot {sl}: empty'); continue
         size += len(json.dumps(blk))
         for t in blk.get('transactions', []):
             total += 1
-            for k in vote_ixs(base64.b64decode(t['transaction'][0])):
+            try: ks = vote_ixs(base64.b64decode(t['transaction'][0]))
+            except Exception: ks = []
+            for k in ks:
                 votes += 1; kinds[k] = kinds.get(k, 0) + 1
     print(f'last5Blocks: txs={total} voteIxs={votes} kinds={kinds} jsonBytes={size}')
     keys = [r['votePubkey'] for r in rows]; mapped = 0

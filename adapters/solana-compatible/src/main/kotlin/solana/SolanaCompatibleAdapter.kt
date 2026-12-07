@@ -18,7 +18,7 @@ data class AdapterConfig(val endpoints: List<RpcEndpoint>, val fixedMembers: Lis
                          val maxStakeDeltaPercent:Int=5,val requireDistinctRpcHosts:Boolean=true)
 
 /** Uses only public JSON-RPC methods. The caller supplies public RPC URLs; no service URL is embedded. */
-class SolanaCompatibleAdapter(private val config: AdapterConfig, private val http: RpcTransport = UrlConnectionTransport) : ChainAdapter {
+class SolanaCompatibleAdapter(private val config: AdapterConfig, private val http: RpcTransport = UrlConnectionTransport, private val sigVerifier: SignatureVerifier = JvmEd25519Verifier()) : ChainAdapter {
     override val adapterId = "solana-compatible-v1"
     private val used = AtomicLong(0)
     private val fingerprints = mutableListOf<String>()
@@ -143,13 +143,13 @@ class SolanaCompatibleAdapter(private val config: AdapterConfig, private val htt
             // evidence when S is explicitly in their voted-slot list.
             if (voteData.rootSlot == null && point.height !in voteData.slots) continue
             val signature=decoded.signatures.getOrNull(signerIndex) ?: continue
-            if(!JvmEd25519Verifier().verify("Ed25519",decodeHex(trusted.authorityKeyHex),decoded.message,signature)){errors += "BAD_ORIGINAL_MESSAGE_SIGNATURE:$voteAccount";continue}
+            if(!sigVerifier.verify("Ed25519",decodeHex(trusted.authorityKeyHex),decoded.message,signature)){errors += "BAD_ORIGINAL_MESSAGE_SIGNATURE:$voteAccount";continue}
             return SignedVote(voteAccount,trusted.authorityKeyHex,voted,voteData.bankHash,decoded.message,signature,voteData.slots,voteData.rootSlot,voteData.instructionType)
         }
         return null
     }
     private fun getBlock(ep:RpcEndpoint, slot:Long, transactionDetails:String="full"):JsonObject? = try {
-        val v=call(ep,"getBlock",listOf(slot,mapOf("commitment" to "finalized","encoding" to "base64","transactionDetails" to transactionDetails,"rewards" to false,"maxSupportedTransactionVersion" to 0)))
+        val v=call(ep,"getBlock",listOf(slot,mapOf("commitment" to "finalized","encoding" to "base64","transactionDetails" to transactionDetails,"rewards" to false,"maxSupportedTransactionVersion" to 1)))
         if(v.isJsonNull) null else v.asJsonObject
     } catch (e: DataLimitExceededException) { throw e } catch (_: Exception) { null }
     private fun call(ep:RpcEndpoint, method:String, params:List<Any>):com.google.gson.JsonElement {

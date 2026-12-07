@@ -32,7 +32,7 @@ internal class NodeWorker(app: Context, params: WorkerParameters) : CoroutineWor
             }
             val pool = Executors.newSingleThreadExecutor()
             val task = FutureTask {
-                val adapter = SolanaCompatibleAdapter(ready.adapter)
+                val adapter = SolanaCompatibleAdapter(ready.adapter, sigVerifier = AndroidEd25519Verifier())
                 val result = VerificationEngine(AndroidEd25519Verifier()).verify(adapter, ready.trust)
                 result to adapter.dataUsage()
             }
