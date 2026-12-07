@@ -20,6 +20,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":solana-compatible"))
     if (rootProject.findProject(":bitcoin-pow") != null) implementation(project(":bitcoin-pow"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")

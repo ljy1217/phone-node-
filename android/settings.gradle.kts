@@ -25,4 +25,6 @@ if (bitcoinAdapterDir.resolve("build.gradle.kts").isFile) {
     include(":bitcoin-pow")
     project(":bitcoin-pow").projectDir = bitcoinAdapterDir
 }
+include(":solana-compatible")
+project(":solana-compatible").projectDir = base.resolve("adapters/solana-compatible")
 project(":app").projectDir = file("app")
