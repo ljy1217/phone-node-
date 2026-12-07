@@ -277,7 +277,7 @@ class BitcoinWorkHeadersEvidenceVerifier : EvidenceVerifier {
 
     override fun assess(evidence: FinalityEvidence, trust: TrustSnapshot, signatures: SignatureVerifier): EvidenceAssessment {
         require(evidence is FinalityEvidence.WorkHeaders) { "BITCOIN_WORK_HEADERS_REQUIRED" }
-        val reasons = runCatching {
+        val reasons: List<String> = runCatching<List<String>> {
             require(trust.chainIdentifier == BitcoinLiveAdapter.MAINNET_CHAIN_ID) { "BITCOIN_TRUST_CHAIN_ID_REQUIRED" }
             val metadata = BitcoinEvidenceMeta.parse(evidence.workTarget)
             val trusted = trust.checkpoint ?: error("BITCOIN_TRUST_CHECKPOINT_REQUIRED")
@@ -290,7 +290,7 @@ class BitcoinWorkHeadersEvidenceVerifier : EvidenceVerifier {
             val result = BitcoinPowVerifier.verify(evidence.headers, metadata.anchorHeight, metadata.anchorHash, metadata.retargetStartHeaders)
             require(result.finalHeader.hash.equals(evidence.checkpoint.blockHash, true)) { "EVIDENCE_FINAL_HASH_MISMATCH" }
             require(result.chainWork == metadata.claimedWork) { "CUMULATIVE_WORK_MISMATCH" }
-            emptyList()
+            emptyList<String>()
         }.getOrElse { listOf(it.message ?: it.javaClass.simpleName) }
         val digestInput = buildString {
             append(evidence.chainIdentifier).append('|').append(evidence.rpcSetHash).append('|')
