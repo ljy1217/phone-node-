@@ -62,7 +62,7 @@ class AndroidModuleTest {
         var checked = 0
         fixtures.forEach { f ->
             val json = org.json.JSONObject(f.readText())
-            val tx = android.util.Base64.decode(json.getString("rawTransactionBase64"), android.util.Base64.DEFAULT)
+            val tx = java.util.Base64.getDecoder().decode(json.getString("rawTransactionBase64"))
             val parsed = parseSignatures(tx)
             assertTrue("${f.name}: no signatures parsed", parsed.isNotEmpty())
             parsed.forEach { (pub, message, signature) ->
