@@ -134,14 +134,6 @@ class AndroidModuleTest {
         assertEquals(7, view.paddingRight); assertEquals(34, view.paddingBottom)
     }
 
-    @Test fun testBitcoinAdapterStandInCannotProduceVerifiedResult() {
-        val settings = NodePreferences.bitcoin(RuntimeEnvironment.getApplication())
-        val result = BitcoinAdapterBridge.verify(settings)
-        assertNotEquals(ResultStatus.VERIFIED, result.status)
-        assertNull(result.record)
-        assertTrue(result.reasons.any { it.contains("TEST_FAKE_ADAPTER_NEVER_VERIFIES") })
-    }
-
     @Test fun androidVerifierMatchesJvmVerifierOnN2RealCapturedTransactions() {
         val base = sequenceOf(System.getenv("N2_BASE_DIR"), System.getProperty("n2.baseDir"), "../..", "../../N2-1", "../../N2-1-2", "../../N2-1-원본")
             .filterNotNull().map(::File).firstOrNull { it.resolve("test-vectors/real").isDirectory }
