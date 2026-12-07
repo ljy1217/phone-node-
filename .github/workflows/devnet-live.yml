@@ -1,8 +1,5 @@
 name: devnet-live
 on:
-  push:
-    branches: [main]
-    paths: ['tools/**', '.github/workflows/devnet-live.yml', 'adapters/solana-compatible/**', 'core/**']
   workflow_dispatch:
 concurrency: { group: devnet-live, cancel-in-progress: true }
 jobs:
