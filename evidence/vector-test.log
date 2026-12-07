@@ -1,0 +1,6 @@
+PASS exactly-two-thirds status=verified signed=70/100
+PASS below-two-thirds status=mismatch signed=40/100
+PASS duplicate-does-not-add-stake status=mismatch signed=70/100
+PASS invalid-signature-does-not-add-stake status=mismatch signed=30/100
+PASS same-rpc-stake-table-still-pinned status=mismatch signed=71/100
+VECTORS 5/5 PASS

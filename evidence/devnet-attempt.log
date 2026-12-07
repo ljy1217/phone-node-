@@ -1,0 +1,20 @@
+Public devnet data acquisition, 2026-12-07 UTC
+
+RPC A: https://api.devnet.solana.com
+- getSlot(finalized): HTTP 200, result 530492087 (second probe).
+- getGenesisHash: HTTP 200, result EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG (earlier probe).
+- getSignaturesForAddress(Vote program): returned signatures.
+- getTransaction(base64) fetched 20 distinct finalized transactions that invoke the official Vote program with supported vote command ID 12.
+- Re-fetch via getTransaction confirmed meta.err=null for all 20.
+- Captured raw serialized base64 transaction bytes, slot, signature, RPC source and local UTC receivedAt in test-vectors/real/.
+- Python structural and cryptographic check: 20/20 vote authority signatures validate over original message bytes.
+
+RPC B: https://rpc.ankr.com/solana_devnet
+- getSlot: HTTP 200 JSON-RPC error -32000, Unauthorized; provider requires API key. No key was supplied.
+- Therefore two independent public no-key RPCs were not available. Paired-RPC comparison, real devnet end-to-end root-weight confirmation, and current snapshot generation were NOT RUN. This does not count as verified.
+
+JVM/proxy investigation:
+- Prior N2-1 evidence recorded adapter error ConnectException:unknown.
+- Current shell reports HTTP_PROXY, HTTPS_PROXY, and ALL_PROXY environment variables set; NO_PROXY does not match api.devnet.solana.com.
+- JVM system proxy properties (http.proxyHost/https.proxyHost) and java.net.useSystemProxies were not present in the available runtime settings. The Solana adapter had not configured a ProxySelector. This makes an environment-proxy/direct-egress mismatch a plausible cause, but it is an inference, not a reproduced root-cause proof.
+- N2-1-2 now accepts Java proxy host/port system properties for HttpClient. Fresh JVM request could not be compiled or executed because javac and the Gradle/Kotlin toolchain are unavailable. No successful JVM connection is claimed.

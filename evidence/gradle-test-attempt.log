@@ -1,0 +1,6 @@
+Command: ./gradlew test --no-daemon
+Workspace date: 2026-12-07 (UTC)
+Result: FAILED BEFORE BUILD OR JUnit EXECUTION.
+Gradle Wrapper attempted to download https://services.gradle.org/distributions/gradle-8.10.2-bin.zip.
+Exact failure: java.net.SocketException: Network is unreachable, from java.net.Socket.connect; Gradle distribution was not downloaded. Kotlin plugins/JUnit were therefore not resolved and no JUnit test case ran.
+Exit status: 1

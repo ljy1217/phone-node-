@@ -1,0 +1,10 @@
+{
+  "endpoints": [
+    {"id":"solana-foundation-devnet","url":"https://api.devnet.solana.com"},
+    {"id":"ankr-devnet-no-key","url":"https://rpc.ankr.com/solana_devnet"}
+  ],
+  "fixedMembers": [],
+  "scanLagSlots": 16,
+  "scanMaxSlots": 16,
+  "timeoutSeconds": 8
+}

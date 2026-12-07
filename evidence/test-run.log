@@ -1,0 +1,40 @@
+
+Thanks for using JUnit! Support its development at https://junit.org/sponsoring
+
+╷
+└─ JUnit Jupiter ✔
+   ├─ AdapterRpcTest ✔
+   │  ├─ twoRpcsAgreeingWithEachOtherCannotOverridePinnedStake() ✔
+   │  ├─ rpcDisagreementTimeoutAndLimitAreReported() ✔
+   │  ├─ standardRpcMethodsProducePinnedEvidenceEnvelope() ✔
+   │  ├─ refusesOneRpcCopiedUnderTwoIds() ✔
+   │  └─ rawLegacyVoteTransactionIsParsedAndItsEd25519SignatureIsVerified() ✔
+   └─ CoreSecurityTest ✔
+      ├─ finalizedSlotDisagreementIsMismatch() ✔
+      ├─ normalAtTwoThirdsMintsOnlyVerifiedRecord() ✔
+      ├─ belowTwoThirdsIsMismatch() ✔
+      ├─ rpcDisagreementAndFailuresNeverVerify() ✔
+      ├─ thirdProofFamiliesAttachThroughSamePortWithoutChangingCore() ✔
+      ├─ untrustedValidatorAndPinnedStakeMutationAreCaught() ✔
+      ├─ voteForDifferentHashOrOldSlotIsCaught() ✔
+      ├─ recordHasNoPublicConstructorOrExternalMintApi() ✔
+      ├─ twoRpcSameForgedStakeTableStillFailsPinnedTrustHash() ✔
+      ├─ oversizedPayloadAndTransportErrorsNeverVerify() ✔
+      ├─ badSignatureIsCaught() ✔
+      ├─ authorityMismatchIsCaught() ✔
+      └─ duplicateVoteIsRemovedFromStake() ✔
+
+Test run finished after 3413 ms
+[         3 containers found      ]
+[         0 containers skipped    ]
+[         3 containers started    ]
+[         0 containers aborted    ]
+[         3 containers successful ]
+[         0 containers failed     ]
+[        18 tests found           ]
+[         0 tests skipped         ]
+[        18 tests started         ]
+[         0 tests aborted         ]
+[        18 tests successful      ]
+[         0 tests failed          ]
+

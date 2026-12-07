@@ -1,0 +1,14 @@
+Manual Kotlin/JUnit test attempt report
+
+Environment inspection:
+- java: OpenJDK 21.0.13.1 runtime is installed.
+- javac: not installed (command -v javac returned no path).
+- kotlinc: not installed (command -v kotlinc returned no path).
+- JUnit Platform Console jar: not found under /usr, /opt, or /root/.gradle.
+
+Result: Kotlin/JUnit sources could not be compiled or run manually. No manual JUnit pass/fail count is claimed. This is a toolchain absence, separate from the Gradle distribution network failure.
+
+Supplemental data check that did run:
+  python3 test/check_real_vectors.py
+Result: 20 captured devnet transactions; 20 successful executions; 20 original vote-authority signatures verified against the exact signed message bytes; all 20 decode to Vote-program CompactUpdateVoteState (ID 12).
+This Python check does not substitute for ./gradlew test or the Kotlin/JUnit suite.

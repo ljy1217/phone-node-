@@ -1,0 +1,55 @@
+name: test
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Project separation guard
+        run: |
+          pattern="$(echo 'emVmcmF87KCc7ZSE6528fHNvbHB1fOyGlO2RuHxiYXJhbXzrsJTrnozssrTsnbg=' | base64 -d)"
+          if grep -rIil -E "$pattern" --exclude-dir=.git --exclude=test.yml .; then
+            echo "Other project names found. Failing."; exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Kotlin/JUnit tests
+        run: ./gradlew test --no-daemon --console=plain
+
+      - name: Python checks
+        run: |
+          pip install --quiet cryptography
+          python3 test/check_real_vectors.py
+          python3 test/run_vectors.py
+          python3 test/check_external_hosts.py
+
+      - name: Test summary
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import glob, xml.etree.ElementTree as ET
+          t=f=e=s=0
+          for p in glob.glob('**/build/test-results/test/*.xml', recursive=True):
+              r=ET.parse(p).getroot()
+              t+=int(r.get('tests',0)); f+=int(r.get('failures',0)); e+=int(r.get('errors',0)); s+=int(r.get('skipped',0))
+              for c in r.iter('testcase'):
+                  if c.find('failure') is not None or c.find('error') is not None:
+                      print('FAILED:', c.get('classname'), c.get('name'))
+          print(f'TOTAL tests={t} failures={f} errors={e} skipped={s}')
+          EOF
