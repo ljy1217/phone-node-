@@ -5,11 +5,6 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import core.*
 import java.net.URI
-import java.net.ProxySelector
-import java.net.InetSocketAddress
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
@@ -23,7 +18,7 @@ data class AdapterConfig(val endpoints: List<RpcEndpoint>, val fixedMembers: Lis
                          val maxStakeDeltaPercent:Int=5,val requireDistinctRpcHosts:Boolean=true)
 
 /** Uses only public JSON-RPC methods. The caller supplies public RPC URLs; no service URL is embedded. */
-class SolanaCompatibleAdapter(private val config: AdapterConfig, private val http: HttpClient = httpClient(config)) : ChainAdapter {
+class SolanaCompatibleAdapter(private val config: AdapterConfig, private val http: RpcTransport = UrlConnectionTransport) : ChainAdapter {
     override val adapterId = "solana-compatible-v1"
     private val used = AtomicLong(0)
     private val fingerprints = mutableListOf<String>()
@@ -162,15 +157,14 @@ class SolanaCompatibleAdapter(private val config: AdapterConfig, private val htt
         val requestBytes=requestBody.toByteArray(Charsets.UTF_8)
         val before=used.get();if(before+requestBytes.size>config.dataLimitBytes||before+requestBytes.size>20L*1024*1024)throw DataLimitExceededException()
         used.addAndGet(requestBytes.size.toLong())
-        val req=HttpRequest.newBuilder(URI(ep.url)).timeout(Duration.ofSeconds(config.timeoutSeconds)).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofByteArray(requestBytes)).build()
-        val response=http.send(req,HttpResponse.BodyHandlers.ofInputStream())
         val remaining=(minOf(config.dataLimitBytes,20L*1024*1024)-used.get()).coerceAtLeast(0)
-        val bodyBytes=response.body().use { it.readNBytes((remaining+1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
+        val response=http.post(ep.url,requestBytes,config.timeoutSeconds,remaining)
+        val bodyBytes=response.body
         val n=used.addAndGet(bodyBytes.size.toLong())
         val sourceFingerprint=sha256(endpointIdentity(ep.url))
         if(sourceFingerprint !in fingerprints) fingerprints += sourceFingerprint
         if(n>config.dataLimitBytes || n>20L*1024*1024) throw DataLimitExceededException()
-        if(response.statusCode() !in 200..299) throw IllegalStateException("HTTP_${response.statusCode()}")
+        if(response.status !in 200..299) throw IllegalStateException("HTTP_${response.status}")
         val json=JsonParser.parseString(bodyBytes.toString(Charsets.UTF_8)).asJsonObject
         if(json.has("error")) throw IllegalStateException("JSON_RPC_ERROR:${json.get("error")}")
         return json.get("result") ?: throw IllegalStateException("RPC_RESULT_MISSING")
@@ -194,14 +188,6 @@ class SolanaCompatibleAdapter(private val config: AdapterConfig, private val htt
     private fun hexToBase58(hex:String)=runCatching{base58(hex.chunked(2).map{it.toInt(16).toByte()}.toByteArray())}.getOrDefault("")
     companion object {
         const val VOTE_PROGRAM="Vote111111111111111111111111111111111111111"
-        /** Java HttpClient does not consistently import shell HTTP_PROXY variables. */
-        private fun httpClient(config:AdapterConfig):HttpClient {
-            val host=System.getProperty("https.proxyHost")?.takeIf{it.isNotBlank()} ?: System.getProperty("http.proxyHost")?.takeIf{it.isNotBlank()}
-            val port=System.getProperty("https.proxyPort")?.toIntOrNull() ?: System.getProperty("http.proxyPort")?.toIntOrNull()
-            val builder=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(config.timeoutSeconds))
-            if(host!=null&&port!=null&&port in 1..65535) builder.proxy(ProxySelector.of(InetSocketAddress(host,port)))
-            return builder.build()
-        }
         private fun endpointIdentity(url:String):String { val u=URI(url); return "${u.scheme?.lowercase()}://${u.host?.lowercase()}:${u.port.takeIf{it>=0} ?: if(u.scheme=="https")443 else 80}${u.path.orEmpty()}" }
     }
 }
@@ -234,4 +220,26 @@ object SolanaVoteInstructionParser {
         fun compactLockouts(base:Long=0):List<Long>{val n=shortVec();require(n in 0..100000);var last=base;return List(n){val delta=varint();val s=Math.addExact(last,delta);varint();last=s;s}}
     }
     private fun base58(bytes:ByteArray):String{val alpha="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";var n=java.math.BigInteger(1,bytes);val out=StringBuilder();while(n>java.math.BigInteger.ZERO){val qr=n.divideAndRemainder(java.math.BigInteger.valueOf(58));out.append(alpha[qr[1].toInt()]);n=qr[0]};for(b in bytes.takeWhile{it==0.toByte()})out.append('1');return out.reverse().toString()}
+}
+
+/** Minimal HTTP transport so the adapter runs on both JVM and Android (no java.net.http). */
+data class RpcResponse(val status:Int, val body:ByteArray)
+fun interface RpcTransport { fun post(url:String, body:ByteArray, timeoutSeconds:Long, maxBytes:Long): RpcResponse }
+object UrlConnectionTransport : RpcTransport {
+    override fun post(url:String, body:ByteArray, timeoutSeconds:Long, maxBytes:Long): RpcResponse {
+        val c=java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        try {
+            c.instanceFollowRedirects=false
+            c.connectTimeout=(timeoutSeconds*1000).toInt(); c.readTimeout=(timeoutSeconds*1000).toInt()
+            c.requestMethod="POST"; c.doOutput=true
+            c.setRequestProperty("Content-Type","application/json")
+            c.setFixedLengthStreamingMode(body.size)
+            c.outputStream.use { it.write(body) }
+            val status=c.responseCode
+            val stream=(if(status in 200..299) c.inputStream else c.errorStream) ?: return RpcResponse(status,ByteArray(0))
+            val out=java.io.ByteArrayOutputStream(); val buf=ByteArray(8192); val cap=maxBytes+1
+            stream.use { ins -> while(out.size()<cap){ val n=ins.read(buf,0,minOf(buf.size.toLong(),cap-out.size()).toInt()); if(n<0)break; out.write(buf,0,n) } }
+            return RpcResponse(status,out.toByteArray())
+        } finally { c.disconnect() }
+    }
 }
