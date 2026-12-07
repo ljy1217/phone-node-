@@ -4,4 +4,4 @@ pluginManagement {
 }
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { mavenCentral() } }
 rootProject.name = "N2-1-2"
-include("core", "adapters:solana-compatible", "test")
+include("core", "adapters:solana-compatible", "adapters:bitcoin-pow", "adapters:ethereum-sync-committee", "test")
