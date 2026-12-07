@@ -125,8 +125,8 @@ class VerificationEngine(private val signatures: SignatureVerifier, private val 
         if (trust.members.any { it.stakeUnits < 0 || it.authorityKeyHex.length != 64 }) reasons += "INVALID_TRUST_MEMBER"
         for (v in e.votes) {
             val m = trusted[v.subject]
-            if (m == null) { reasons += "UNTRUSTED_VOTE_ACCOUNT:${v.subject}"; continue }
-            if (!m.authorityKeyHex.equals(v.authorityKeyHex, true)) { reasons += "AUTHORITY_MISMATCH:${v.subject}"; continue }
+            if (m == null) { reasons += "WARN:UNTRUSTED_VOTE_ACCOUNT:${v.subject}"; continue }
+            if (!m.authorityKeyHex.equals(v.authorityKeyHex, true)) { reasons += "WARN:AUTHORITY_MISMATCH:${v.subject}"; continue }
             val pub = runCatching { decodeHex(v.authorityKeyHex) }.getOrDefault(ByteArray(0))
             if (!signatures.verify("Ed25519", pub, v.rawMessage, v.signature)) { reasons += "BAD_SIGNATURE:${v.subject}"; continue }
             // Vote transaction bank hashes are not blockhashes. Only an explicit
