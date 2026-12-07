@@ -15,6 +15,15 @@ def b58(b):
     return '1' * (len(b) - len(b.lstrip(b'\0'))) + s
 
 def rpc(url, method, params=None):
+    import time, urllib.error
+    for i in range(5):
+        try:
+            return _rpc(url, method, params)
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503) or i == 4: raise
+            time.sleep(2 ** i)
+
+def _rpc(url, method, params=None):
     req = urllib.request.Request(url, data=json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or []}).encode(),
                                  headers={'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, timeout=20) as r:

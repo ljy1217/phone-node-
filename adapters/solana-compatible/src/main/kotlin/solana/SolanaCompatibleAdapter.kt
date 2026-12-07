@@ -226,7 +226,17 @@ object SolanaVoteInstructionParser {
 data class RpcResponse(val status:Int, val body:ByteArray)
 fun interface RpcTransport { fun post(url:String, body:ByteArray, timeoutSeconds:Long, maxBytes:Long): RpcResponse }
 object UrlConnectionTransport : RpcTransport {
+    /** Public RPCs rate-limit (HTTP 429/503). Retry a few times with bounded backoff. */
     override fun post(url:String, body:ByteArray, timeoutSeconds:Long, maxBytes:Long): RpcResponse {
+        var wait=1000L
+        repeat(3) {
+            val r=once(url,body,timeoutSeconds,maxBytes)
+            if(r.status!=429 && r.status!=503) return r
+            Thread.sleep(wait); wait*=2
+        }
+        return once(url,body,timeoutSeconds,maxBytes)
+    }
+    private fun once(url:String, body:ByteArray, timeoutSeconds:Long, maxBytes:Long): RpcResponse {
         val c=java.net.URL(url).openConnection() as java.net.HttpURLConnection
         try {
             c.instanceFollowRedirects=false
