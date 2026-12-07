@@ -45,7 +45,7 @@ jobs:
           python3 - <<'EOF'
           import glob, xml.etree.ElementTree as ET
           t=f=e=s=0
-          for p in glob.glob('**/build/test-results/test/*.xml', recursive=True):
+          for p in sorted(set(glob.glob('**/build/test-results/test/*.xml', recursive=True)+glob.glob('adapters/**/build/test-results/test/*.xml', recursive=True))):
               r=ET.parse(p).getroot()
               t+=int(r.get('tests',0)); f+=int(r.get('failures',0)); e+=int(r.get('errors',0)); s+=int(r.get('skipped',0))
               for c in r.iter('testcase'):
