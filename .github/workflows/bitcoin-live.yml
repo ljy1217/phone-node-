@@ -1,0 +1,27 @@
+name: bitcoin-live
+on:
+  push:
+    branches: [main]
+    paths: ['adapters/bitcoin-pow/**', '.github/workflows/bitcoin-live.yml']
+  workflow_dispatch:
+concurrency: { group: bitcoin-live, cancel-in-progress: true }
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      S1: https://mempool.space/api
+      S2: https://blockstream.info/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Fresh checkpoint (tip-40, both sources must agree)
+        run: |
+          T=$(curl -sf $S1/blocks/tip/height); H=$((T-40))
+          A=$(curl -sf $S1/block-height/$H); B=$(curl -sf $S2/block-height/$H)
+          echo "tip=$T cp=$H agree=$([ "$A" = "$B" ] && echo yes || echo no)"
+          [ "$A" = "$B" ] && echo "CP_H=$H" >> $GITHUB_ENV && echo "CP_X=$A" >> $GITHUB_ENV
+      - name: Live verification
+        run: ./gradlew -q --no-daemon :adapters:bitcoin-pow:run --args="$S1 $S2 $CP_H $CP_X"

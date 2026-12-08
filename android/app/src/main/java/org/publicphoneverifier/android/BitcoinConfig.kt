@@ -148,7 +148,7 @@ internal object BitcoinAdapterBridge {
                 .newInstance(settings.sources, checkpoint.height, checkpoint.hash, 6, 2016, 2_000_000L, 10L)
             val adapter = adapterClass.getConstructor(configClass, transportClass).newInstance(config, transport) as core.ChainAdapter
             val verifier = verifierClass.getDeclaredConstructor().newInstance() as core.EvidenceVerifier
-            val trust = core.TrustSnapshot(epoch = 0, members = emptyList(), chainIdentifier = "bitcoin-mainnet")
+            val trust = core.TrustSnapshot(epoch = 0, members = emptyList(), checkpoint = core.FinalizedPoint(checkpoint.height, checkpoint.hash), chainIdentifier = "bitcoin-mainnet")
             return core.VerificationEngine(AndroidEd25519Verifier(), maxBytes = 2_000_000L,
                 evidenceVerifiers = listOf(verifier)).verify(adapter, trust)
         } catch (_: ClassNotFoundException) {
