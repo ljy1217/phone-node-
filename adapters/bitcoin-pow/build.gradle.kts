@@ -11,3 +11,8 @@ dependencies {
 }
 
 tasks.test { useJUnitPlatform() }
+
+tasks.test {
+    testLogging { events("started", "passed", "failed") }
+    timeout.set(java.time.Duration.ofMinutes(4))
+}
