@@ -1,0 +1,100 @@
+name: inbox
+# Upload a worker zip to the "inbox" branch -> overlay on latest main -> test -> write results/<name>.md on the "results" branch.
+on:
+  push:
+    branches: [inbox]
+    paths: ['**.zip']
+concurrency: { group: inbox, cancel-in-progress: false }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions: { contents: read }
+    outputs:
+      name: ${{ steps.pick.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, path: main }
+      - uses: actions/checkout@v4
+        with: { ref: inbox, path: inbox, fetch-depth: 2 }
+      - id: pick
+        name: Pick newest uploaded zip
+        run: |
+          cd inbox
+          z=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- '*.zip' | head -1)
+          [ -z "$z" ] && z=$(ls -t *.zip */*.zip 2>/dev/null | head -1)
+          n=$(basename "$z" .zip); echo "zip=$z" >> $GITHUB_OUTPUT; echo "name=$n" >> $GITHUB_OUTPUT
+          echo "ZIP=$PWD/$z" >> $GITHUB_ENV; echo "NAME=$n" >> $GITHUB_ENV
+      - name: Overlay on main
+        run: |
+          mkdir -p /tmp/x && cd /tmp/x && unzip -q "$ZIP"
+          top=$(find . -mindepth 1 -maxdepth 1 -type d | head -1); [ -z "$top" ] && top=.
+          cd "$top"; : > /tmp/applied.txt
+          for d in core android attestation tools test adapters/* test-vectors/* docs/adapters; do
+            if [ -d "$d" ]; then mkdir -p "$GITHUB_WORKSPACE/main/$d"; rsync -a --delete "$d/" "$GITHUB_WORKSPACE/main/$d/"; echo "$d" >> /tmp/applied.txt; fi
+          done
+          for f in docs/*.md *.md settings.gradle.kts; do [ -f "$f" ] && mkdir -p "$GITHUB_WORKSPACE/main/docs/reports" && cp "$f" "$GITHUB_WORKSPACE/main/docs/reports/$(basename "$f")" && echo "report:$f" >> /tmp/applied.txt; done
+          cat /tmp/applied.txt
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: JVM tests
+        id: jvm
+        continue-on-error: true
+        working-directory: main
+        run: ./gradlew --no-daemon --console=plain test > /tmp/jvm.log 2>&1
+      - name: Android tests and APK
+        id: apk
+        continue-on-error: true
+        working-directory: main/android
+        env: { N2_BASE_DIR: '${{ github.workspace }}/main' }
+        run: ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug > /tmp/apk.log 2>&1
+      - name: Write summary
+        if: always()
+        env: { JVM: '${{ steps.jvm.outcome }}', APK: '${{ steps.apk.outcome }}' }
+        run: |
+          python3 - <<'PY'
+          import glob, os, re, time, xml.etree.ElementTree as ET
+          def count(pat):
+              t=f=0; bad=[]
+              for p in glob.glob(pat, recursive=True):
+                  r=ET.parse(p).getroot(); t+=int(r.get('tests',0)); f+=int(r.get('failures',0))+int(r.get('errors',0))
+                  for c in r.iter('testcase'):
+                      x=c.find('failure') or c.find('error')
+                      if x is not None: bad.append(f"- {c.get('classname')}.{c.get('name')}: {(x.get('message') or '')[:200]}")
+              return t,f,bad
+          def errs(path):
+              try: lines=open(path,errors='replace').read().splitlines()
+              except Exception: return []
+              return [l[:220] for l in lines if re.match(r'^e: |^\* What went wrong|^> |error:', l)][:25]
+          jt,jf,jb=count('main/**/build/test-results/test/*.xml'); at,af,ab=count('main/android/**/test-results/**/*.xml')
+          apk=bool(glob.glob('main/android/app/build/outputs/apk/debug/*.apk'))
+          ok=os.environ['JVM']=='success' and os.environ['APK']=='success' and apk
+          name=os.environ['NAME']
+          s=[f"# {name} 시험 결과", "", f"- 판정: **{'통과' if ok else '실패'}**", f"- 시각(UTC): {time.strftime('%Y-%m-%d %H:%M')}",
+             f"- 컴퓨터 시험: {os.environ['JVM']} · {jt}개 중 실패 {jf}", f"- 안드로이드 시험: {os.environ['APK']} · {at}개 중 실패 {af} · APK {'생성' if apk else '없음'}",
+             "", "## 적용된 폴더", "```", open('/tmp/applied.txt').read().strip(), "```", "", "## 실패한 시험"] + (jb+ab or ["- 없음"]) + \
+             ["", "## 컴파일·빌드 오류 (앞부분)", "```"] + (errs('/tmp/jvm.log')+errs('/tmp/apk.log') or ["없음"]) + ["```", "",
+             "고칠 때: 위 오류만 고쳐서 같은 작업 이름의 새 zip을 inbox 가지에 다시 올린다. core/·main·locked는 건드리지 않는다."]
+          open('/tmp/summary.md','w').write("\n".join(s)); print("\n".join(s[:8]))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: summary, path: /tmp/summary.md, retention-days: 3 }
+  publish:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: summary, path: /tmp/s }
+      - uses: actions/checkout@v4
+      - name: Commit result to results branch
+        env: { NAME: '${{ needs.test.outputs.name }}' }
+        run: |
+          git fetch -q origin results && git checkout -q results || (git checkout -q --orphan results && git rm -rqf . )
+          mkdir -p results && cp /tmp/s/summary.md "results/${NAME:-unknown}.md"
+          git config user.name "inbox-bot"; git config user.email "inbox-bot@users.noreply.github.com"
+          git add results && git commit -qm "result: ${NAME}" && git push -q origin results
