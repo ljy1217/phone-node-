@@ -16,7 +16,7 @@ class BitcoinPowTest {
         assertThrows(IllegalArgumentException::class.java) {
             BitcoinPowVerifier.verify(listOf(BitcoinHeader.fromHex(GENESIS).raw), 0, "00".repeat(32))
         }
-        val bad = makeHeader("11".repeat(32), GENESIS_BITS, 1_231_006_506L)
+        val bad = BitcoinHeader.fromHex(GENESIS).raw.copyOf().also { b -> for (i in 4 until 36) b[i] = 0x11 }
         assertThrows(IllegalArgumentException::class.java) {
             BitcoinPowVerifier.verify(listOf(BitcoinHeader.fromHex(GENESIS).raw, bad), 0, GENESIS_HASH)
         }
