@@ -12,12 +12,12 @@ class BitcoinLiveAdapterTest {
         val chain = chain(6)
         val adapter = BitcoinLiveAdapter(config(confirmationDepth = 2), FakeHttp(chain))
         val point = adapter.latestFinalized()
-        assertEquals(5L, point.height)
+        assertEquals(BASE + 5, point.height)
         val fetched = adapter.fetchEvidence(point)
         assertNotNull(fetched.evidence)
         assertTrue(fetched.reasons.isEmpty())
         assertEquals(6, (fetched.evidence as FinalityEvidence.WorkHeaders).headers.size)
-        val trust = TrustSnapshot(0, emptyList(), checkpoint = FinalizedPoint(0, BitcoinPowTest.GENESIS_HASH),
+        val trust = TrustSnapshot(0, emptyList(), checkpoint = FinalizedPoint(BASE, BASE_HASH),
             chainIdentifier = BitcoinLiveAdapter.MAINNET_CHAIN_ID)
         val assessment = BitcoinWorkHeadersEvidenceVerifier().assess(fetched.evidence!!, trust, SignatureVerifier { _, _, _, _ -> false })
         assertEquals(1, assessment.acceptedWeight)
@@ -65,7 +65,7 @@ class BitcoinLiveAdapterTest {
     @Test fun targetOutputNeverExceedsPerRunLimit() {
         val chain = chain(20)
         val adapter = BitcoinLiveAdapter(config(maxHeadersPerRun = 3, confirmationDepth = 1), FakeHttp(chain))
-        assertEquals(3L, adapter.latestFinalized().height)
+        assertEquals(BASE + 3, adapter.latestFinalized().height)
     }
 
     @Test fun rejectsInvalidCheckpointHashAtFetch() {
@@ -77,18 +77,11 @@ class BitcoinLiveAdapterTest {
         assertTrue(fetched.reasons.any { it.contains("TRUST_CHECKPOINT_MISMATCH") || it.contains("CHECKPOINT_SOURCE_DISAGREEMENT") })
     }
 
-    private fun config(checkpointHash: String = BitcoinPowTest.GENESIS_HASH, confirmationDepth: Int = 1,
+    private fun config(checkpointHash: String = BASE_HASH, confirmationDepth: Int = 1,
         maxHeadersPerRun: Int = 2016, dataLimitBytes: Long = 2_000_000) = BitcoinLiveConfig(
-        sources, 0, checkpointHash, confirmationDepth, maxHeadersPerRun, dataLimitBytes)
+        sources, BASE, checkpointHash, confirmationDepth, maxHeadersPerRun, dataLimitBytes)
 
-    private fun chain(size: Int): List<ByteArray> {
-        val headers = mutableListOf(BitcoinHeader.fromHex(BitcoinPowTest.GENESIS).raw)
-        repeat(size) { i ->
-            val previous = BitcoinHeader.fromBytes(headers.last())
-            headers += makeHeader(previous.hash, previous.bits, previous.timestamp + 600 + i)
-        }
-        return headers
-    }
+    private fun chain(size: Int): List<ByteArray> = REAL_HEADERS.take(size + 1)
 
     private fun makeHeader(previousDisplayHash: String, bits: Long, timestamp: Long): ByteArray {
         val b = ByteArray(80)
@@ -113,9 +106,9 @@ class BitcoinLiveAdapterTest {
             val index = sourcesForTest.indexOfFirst { url.startsWith(it) }
             val path = url.removePrefix(sourcesForTest[index])
             val body = when {
-                path == "/blocks/tip/height" -> (if (disagreeTip && index == 1) chain.lastIndex - 1 else chain.lastIndex).toString()
+                path == "/blocks/tip/height" -> (BASE + if (disagreeTip && index == 1) chain.lastIndex - 1 else chain.lastIndex).toString()
                 path.startsWith("/block-height/") -> {
-                    val height = path.substringAfterLast('/').toInt()
+                    val height = (path.substringAfterLast('/').toLong() - BASE).toInt()
                     if (disagreeTip && index == 1 && height == chain.lastIndex - 1) "ff".repeat(32)
                     else parsed.getOrNull(height)?.hash ?: error("height $height unavailable")
                 }
@@ -130,5 +123,14 @@ class BitcoinLiveAdapterTest {
             return RpcResponse(200, bytes)
         }
         companion object { val sourcesForTest = listOf("https://one.example/api", "https://two.example/api") }
+    }
+
+    companion object {
+        const val BASE = 836_640L
+        const val BASE_HASH = "0000000000000000000039728b715f07b8bfddb8f3fdce8b8481c28834e07b4b"
+        val REAL_HEADERS: List<ByteArray> by lazy {
+            val f = sequenceOf("../../test-vectors/bitcoin", "test-vectors/bitcoin").map { java.io.File(it, "mainnet-headers-836640-838662.hex") }.first { it.isFile }
+            f.readLines().filter { it.isNotBlank() }.map { BitcoinHeader.hexToBytes(it.trim()) }
+        }
     }
 }
