@@ -48,7 +48,7 @@ jobs:
         id: jvm
         continue-on-error: true
         working-directory: main
-        run: ./gradlew --no-daemon --console=plain test > /tmp/jvm.log 2>&1
+        run: ./gradlew --no-daemon --console=plain -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs=-Xmx3g test > /tmp/jvm.log 2>&1
       - name: Android tests and APK
         id: apk
         continue-on-error: true
@@ -72,7 +72,7 @@ jobs:
           def errs(path):
               try: lines=open(path,errors='replace').read().splitlines()
               except Exception: return []
-              return [l[:220] for l in lines if re.match(r'^e: |^\* What went wrong|^> |error:', l)][:25]
+              return [l[:220] for l in lines if (re.match(r'^e: |^\* What went wrong|error:', l) or (l.startswith('> ') and 'FAILED' in l))][:25]
           jt,jf,jb=count('main/**/build/test-results/test/*.xml'); at,af,ab=count('main/android/**/test-results/**/*.xml')
           apk=bool(glob.glob('main/android/app/build/outputs/apk/debug/*.apk'))
           ok=os.environ['JVM']=='success' and os.environ['APK']=='success' and apk
