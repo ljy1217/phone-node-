@@ -1,0 +1,22 @@
+Independent uniform sampling with replacement
+samples per phone: 4
+phones,total,q=10%,q=25%,q=50%
+1,4,34.3900%,68.3594%,93.7500%
+2,8,56.9533%,89.9887%,99.6094%
+4,16,81.4698%,98.9977%,99.9985%
+8,32,96.5663%,99.9900%,100.0000%
+
+Samples needed for target probability
+q=10%: 99% -> 44; 99.9% -> 66
+q=25%: 99% -> 17; 99.9% -> 25
+q=50%: 99% -> 7; 99.9% -> 10
+
+Celestia-style 2D-RS finite illustration (k=128, extended square 256x256)
+space=65536, withheld=16641, withheld_fraction=25.392151%
+distinct samples=4: 69.016923%
+distinct samples=8: 90.401287%
+distinct samples=16: 99.078953%
+distinct samples=24: 99.911650%
+distinct samples=25: 99.934092%
+distinct samples=32: 99.991528%
+Note: theorem assumptions apply; the actual block square and network sampling/peer conditions vary.
