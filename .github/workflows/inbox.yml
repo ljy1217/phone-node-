@@ -4,6 +4,7 @@ on:
   push:
     branches: [inbox]
     paths: ['**.zip']
+  workflow_dispatch:
 concurrency: { group: inbox, cancel-in-progress: false }
 jobs:
   test:
@@ -34,6 +35,11 @@ jobs:
             if [ -d "$d" ]; then mkdir -p "$GITHUB_WORKSPACE/main/$d"; rsync -a --delete "$d/" "$GITHUB_WORKSPACE/main/$d/"; echo "$d" >> /tmp/applied.txt; fi
           done
           for f in docs/*.md *.md settings.gradle.kts; do [ -f "$f" ] && mkdir -p "$GITHUB_WORKSPACE/main/docs/reports" && cp "$f" "$GITHUB_WORKSPACE/main/docs/reports/$(basename "$f")" && echo "report:$f" >> /tmp/applied.txt; done
+          cd "$GITHUB_WORKSPACE/main"
+          for b in adapters/*/build.gradle.kts; do
+            m="adapters:$(basename "$(dirname "$b")")"
+            grep -q "\"$m\"" settings.gradle.kts || { echo "include(\"$m\")" >> settings.gradle.kts; echo "new-module:$m" >> /tmp/applied.txt; }
+          done
           cat /tmp/applied.txt
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
