@@ -66,7 +66,8 @@ jobs:
               for p in glob.glob(pat, recursive=True):
                   r=ET.parse(p).getroot(); t+=int(r.get('tests',0)); f+=int(r.get('failures',0))+int(r.get('errors',0))
                   for c in r.iter('testcase'):
-                      x=c.find('failure') or c.find('error')
+                      x=c.find('failure')
+                      if x is None: x=c.find('error')
                       if x is not None: bad.append(f"- {c.get('classname')}.{c.get('name')}: {(x.get('message') or '')[:200]}")
               return t,f,bad
           def errs(path):
