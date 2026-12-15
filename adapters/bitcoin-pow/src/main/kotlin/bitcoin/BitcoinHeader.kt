@@ -83,7 +83,7 @@ data class BitcoinHeader private constructor(
             return ByteArray(hex.length / 2) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
         }
 
-        fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        fun ByteArray.toHex(): String = core.encodeHex(this)
     }
 }
 

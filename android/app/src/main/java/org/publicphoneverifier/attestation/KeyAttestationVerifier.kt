@@ -110,8 +110,8 @@ class KeyAttestationVerifier(
         val inner = ASN1OctetString.getInstance(ASN1Primitive.fromByteArray(extensionValue)).octets
         val seq = ASN1Sequence.getInstance(ASN1Primitive.fromByteArray(inner))
         require(seq.size() == 8) { "KEY_DESCRIPTION_FIELD_COUNT_INVALID" }
-        val attestationLevel = ASN1Enumerated.getInstance(seq.getObjectAt(1)).value.intValueExact()
-        val keyMintLevel = ASN1Enumerated.getInstance(seq.getObjectAt(3)).value.intValueExact()
+        val attestationLevel = ASN1Enumerated.getInstance(seq.getObjectAt(1)).value.toInt()
+        val keyMintLevel = ASN1Enumerated.getInstance(seq.getObjectAt(3)).value.toInt()
         val challenge = ASN1OctetString.getInstance(seq.getObjectAt(4)).octets
         val software = ASN1Sequence.getInstance(seq.getObjectAt(6))
         val hardware = ASN1Sequence.getInstance(seq.getObjectAt(7))
@@ -143,7 +143,7 @@ class KeyAttestationVerifier(
         require(root.size() >= 3) { "ROOT_OF_TRUST_INVALID" }
         return RootOfTrust(
             ASN1Boolean.getInstance(root.getObjectAt(1)).isTrue,
-            ASN1Enumerated.getInstance(root.getObjectAt(2)).value.intValueExact()
+            ASN1Enumerated.getInstance(root.getObjectAt(2)).value.toInt()
         )
     }
 

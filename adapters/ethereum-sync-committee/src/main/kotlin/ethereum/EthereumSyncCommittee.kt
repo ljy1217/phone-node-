@@ -95,7 +95,7 @@ class EthereumSyncCommitteeAdapter(private val update: LightClientUpdate,
     }
 }
 
-fun committeeHash(publicKeys: List<ByteArray>): String = sha256(publicKeys.fold(ByteArray(0)) { a, b -> a + b }).hex()
+fun committeeHash(publicKeys: List<ByteArray>): String = MessageDigest.getInstance("SHA-256").apply { publicKeys.forEach(::update) }.digest().hex()
 fun uint64Root(value: Long): ByteArray = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array()
 fun merkleize(chunks: List<ByteArray>): ByteArray {
     require(chunks.isNotEmpty() && chunks.all { it.size == 32 })
@@ -108,5 +108,5 @@ fun merkleize(chunks: List<ByteArray>): ByteArray {
 }
 fun bit(bytes: ByteArray, index: Int) = ((bytes[index / 8].toInt() and 255) ushr (index % 8) and 1) != 0
 fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
-fun hexBytes(value: String): ByteArray = value.removePrefix("0x").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+fun hexBytes(value: String): ByteArray = decodeHex(value.removePrefix("0x"))
+fun ByteArray.hex() = encodeHex(this)

@@ -552,14 +552,14 @@ class SolanaAlpenglowEvidenceVerifier(
             val state = verifyAggregate(fast, byKey, evidence.checkpoint, expectedTag = 1, requireBlockId = true, keysChecked(evidence.committeeHash))
             require(stakeMeetsThreshold(state.stake, total, 4, 5)) { "FAST_FINALIZATION_BELOW_80_PERCENT" }
             val digest = evidenceDigest("multi-source-comparison-only", fast, evidence.committeeHash, evidence.rpcSetHash)
-            return EvidenceAssessment(evidence.checkpoint, digest, state.stake.longValueExact(), total.longValueExact(), 4, 5)
+            return EvidenceAssessment(evidence.checkpoint, digest, state.stake.toLongExact(), total.toLongExact(), 4, 5)
         }
         val finalize = groups["BLS12-381-AGG:FINALIZE"]
         if (finalize != null && groups.keys == setOf("BLS12-381-AGG:FINALIZE")) {
             val state = verifyAggregate(finalize, byKey, evidence.checkpoint, expectedTag = 2, requireBlockId = false, keysChecked(evidence.committeeHash))
             require(stakeMeetsThreshold(state.stake, total, 3, 5)) { "SLOW_FINALIZATION_BELOW_60_PERCENT" }
             val digest = evidenceDigest("multi-source-comparison-only", finalize, evidence.committeeHash, evidence.rpcSetHash)
-            return EvidenceAssessment(evidence.checkpoint, digest, state.stake.longValueExact(), total.longValueExact(), 3, 5)
+            return EvidenceAssessment(evidence.checkpoint, digest, state.stake.toLongExact(), total.toLongExact(), 3, 5)
         }
         throw IllegalArgumentException("UNSUPPORTED_CERTIFICATE_KIND")
     }
@@ -614,8 +614,8 @@ private fun inSubgroup(point: org.bouncycastle.math.ec.ECPoint) = !point.isInfin
 
 private fun evidenceDigest(label: String, values: List<ProofSignature>, committeeHash: String, rpcHash: String): String {
     val raw = values.flatMap { listOf(it.algorithm.toByteArray(), it.publicKey, it.message, it.signature) }
-        .fold(ByteArray(0)) { a, b -> a + b }
-    return "trust=$label;sha256=" + sha256(raw + committeeHash.toByteArray() + rpcHash.toByteArray())
+    val bytes = ByteArrayOutputStream().apply { raw.forEach { write(it) }; write(committeeHash.toByteArray()); write(rpcHash.toByteArray()) }.toByteArray()
+    return "trust=$label;sha256=" + sha256(bytes)
 }
 private fun evidenceDigest(label: String, value: ProofSignature, committeeHash: String, rpcHash: String) =
     evidenceDigest(label, listOf(value), committeeHash, rpcHash)
@@ -684,7 +684,7 @@ private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-25
 private fun hexBytes(text: String): ByteArray {
     val value = text.removePrefix("0x")
     require(value.length % 2 == 0) { "HEX_LENGTH_INVALID" }
-    return ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+    return decodeHex(value)
 }
 private fun base58Decode(value: String): ByteArray {
     val alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -694,7 +694,7 @@ private fun base58Decode(value: String): ByteArray {
     val zeros = value.takeWhile { it == '1' }.length
     return ByteArray(zeros) + raw
 }
-private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+private fun ByteArray.hex() = encodeHex(this)
 
 private fun JsonObject.string(name: String): String = get(name)?.takeUnless { it.isJsonNull }?.asString ?: error("JSON_FIELD_MISSING:$name")
 private fun JsonObject.stringOrNull(name: String): String? = get(name)?.takeUnless { it.isJsonNull }?.asString

@@ -14,6 +14,9 @@ android {
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // Same speed settings as the released app, signed with the test key; used only on the GitHub emulator.
+    buildTypes.create("bench") { initWith(getByName("release")); signingConfig = signingConfigs.getByName("debug"); matchingFallbacks += "release" }
+    if (providers.gradleProperty("bench").isPresent) testBuildType = "bench"
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }

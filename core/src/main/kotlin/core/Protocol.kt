@@ -142,7 +142,7 @@ class VerificationEngine(private val signatures: SignatureVerifier, private val 
             else -> ResultStatus.UNVERIFIED
         }
         val sigHash = sha256(e.votes.map { it.signature }.sortedWith(::compareBytes).fold(ByteArray(0)) { a,b -> a+b })
-        val record = if (status == ResultStatus.VERIFIED) EngineAttestationRecord(e.checkpoint.height, e.checkpoint.blockHash, sigHash, stake.longValueExact(), total.longValueExact(), e.rpcSetHash, status,
+        val record = if (status == ResultStatus.VERIFIED) EngineAttestationRecord(e.checkpoint.height, e.checkpoint.blockHash, sigHash, stake.toLongExact(), total.toLongExact(), e.rpcSetHash, status,
             chainIdentifier=e.chainIdentifier,adapterName=e.adapterName,trustEpoch=e.trustEpoch,trustSnapshotHash=e.trustSetHash) else null
         return VerificationResult(status, reasons, record)
     }
@@ -153,6 +153,22 @@ private fun resultForReasons(reasons: MutableList<String>, fallback: String): Ve
     return VerificationResult(if(mismatch) ResultStatus.MISMATCH else ResultStatus.UNVERIFIED,resolved,null)
 }
 fun sha256(s: String) = sha256(s.toByteArray(Charsets.UTF_8))
-fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
-fun decodeHex(s: String): ByteArray = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+fun sha256(b: ByteArray) = encodeHex(MessageDigest.getInstance("SHA-256").digest(b))
+private const val HEX_DIGITS = "0123456789abcdef"
+/** Table lookup instead of String.format: thousands of keys are written as text on every phone run. */
+fun encodeHex(b: ByteArray): String {
+    val out = CharArray(b.size * 2)
+    for (i in b.indices) { val v = b[i].toInt() and 255; out[i * 2] = HEX_DIGITS[v ushr 4]; out[i * 2 + 1] = HEX_DIGITS[v and 15] }
+    return String(out)
+}
+fun decodeHex(s: String): ByteArray {
+    require(s.length % 2 == 0) { "HEX_LENGTH_INVALID" }
+    return ByteArray(s.length / 2) { i ->
+        val high = Character.digit(s[i * 2], 16); val low = Character.digit(s[i * 2 + 1], 16)
+        require(high >= 0 && low >= 0) { "HEX_INVALID" }
+        (high * 16 + low).toByte()
+    }
+}
+/** BigInteger.longValueExact exists only from Android 12. */
+fun BigInteger.toLongExact(): Long { if (bitLength() > 63) throw ArithmeticException("LONG_OVERFLOW"); return toLong() }
 private fun compareBytes(a: ByteArray,b: ByteArray): Int { for (i in 0 until minOf(a.size,b.size)) { val x=a[i].toInt() and 255; val y=b[i].toInt() and 255; if(x!=y)return x-y }; return a.size-b.size }

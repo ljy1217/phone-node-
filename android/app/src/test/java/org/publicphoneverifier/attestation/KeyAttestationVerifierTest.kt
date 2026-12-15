@@ -40,7 +40,7 @@ class KeyAttestationVerifierTest {
 
         val result = KeyAttestationVerifier().verify(
             certificates.map { it.encoded }, challenge, packageName, setOf(signatureDigest),
-            KeyAttestationVerifier.sha256Hex(leaf.publicKey.encoded), emptySet()
+            KeyAttestationVerifier.sha256Hex(leaf.publicKey.encoded), emptySet(), whenIssued(certificates)
         )
         assertEquals(AttestationGrade.HARDWARE_ATTESTED, result.grade)
         assertEquals("StrongBox", result.securityLevel)
@@ -106,7 +106,7 @@ class KeyAttestationVerifierTest {
             Base64.getDecoder().decode("Y2hhbGxlbmdl"),
             "com.google.wireless.android.security.attestationverifier.collector",
             setOf(Base64.getDecoder().decode("EDk47kU35Z6O55L2VFBPuDRvxrNG0LvEQV/DOfz8jsE=").toHex()),
-            KeyAttestationVerifier.sha256Hex(certificates.first().publicKey.encoded), emptySet())
+            KeyAttestationVerifier.sha256Hex(certificates.first().publicKey.encoded), emptySet(), whenIssued(certificates))
         assertEquals(AttestationGrade.FAILURE, result.grade)
         assertEquals("VERIFIED_BOOT_REQUIRED", result.reason)
     }
@@ -117,6 +117,16 @@ class KeyAttestationVerifierTest {
         assertEquals(first.toList(), AttestationChallenge.fromAppSigningKeys("example.app", listOf(hash)).toList())
         assertNotEquals(first.toList(), AttestationChallenge.fromAppSigningKeys("other.app", listOf(hash)).toList())
         assertNotEquals(first.toList(), AttestationChallenge.fromAppSigningKeys("example.app", listOf("cd".repeat(32))).toList())
+    }
+
+    /** Google's samples use short-lived certificates, so they are judged at their own time of issue. */
+    private fun whenIssued(chain: List<X509Certificate>) = chain.maxOf { it.notBefore.time } + 60_000
+
+    @Test fun rejectsTheOfficialSampleOnceItsCertificatesHaveExpired() {
+        val s = googleStrongBoxSample()
+        val result = KeyAttestationVerifier().verify(s.chain, s.challenge, s.packageName, setOf(s.appSignatureDigest), s.nodePublicKeyDigest, emptySet(), 4_000_000_000_000L)
+        assertEquals(AttestationGrade.FAILURE, result.grade)
+        assertTrue(result.reason, result.reason.contains("expired", ignoreCase = true))
     }
 
     private data class Sample(val chain: List<ByteArray>, val challenge: ByteArray, val packageName: String,

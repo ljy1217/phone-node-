@@ -2,9 +2,9 @@
 # Runs on the GitHub emulator only.
 mkdir -p /tmp/device; P=org.publicphoneverifier.android
 adb logcat -c
-(cd android && ./gradlew --no-daemon --console=plain connectedDebugAndroidTest); R=$?
+(cd android && ./gradlew --no-daemon --console=plain -Pbench connectedBenchAndroidTest); R=$?
 adb logcat -d -s POND:I | grep -o 'SHOT DEVICE.*'
-(cd android && ./gradlew --no-daemon --console=plain -q installDebug)
+(cd android && ./gradlew --no-daemon --console=plain -q -Pbench installBench)
 adb logcat -c
 adb shell am start -W -n $P/.StatusActivity
 sleep 45

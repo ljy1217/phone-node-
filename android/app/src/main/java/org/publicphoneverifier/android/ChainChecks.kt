@@ -116,7 +116,7 @@ internal class SolanaRankMapStore(context: Context) : RankMapCache {
 
     override fun save(map: RankMap) {
         val body = "${map.epoch} ${map.totalStake}\n" + map.members.sortedBy { it.rank }.joinToString("\n") { m ->
-            "${m.votePubkey} ${m.nodePubkey} ${m.blsPublicKey.joinToString("") { "%02x".format(it.toInt() and 255) }} ${m.stake}"
+            "${m.votePubkey} ${m.nodePubkey} ${core.encodeHex(m.blsPublicKey)} ${m.stake}"
         }
         file.replace(core.sha256(body) + "\n" + body)
     }
