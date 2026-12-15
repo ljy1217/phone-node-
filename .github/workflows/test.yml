@@ -17,7 +17,7 @@ jobs:
 
       - name: Project separation guard
         run: |
-          pattern="$(echo 'emVmcmF87KCc7ZSE6528fHNvbHB1fOyGlO2RuHxiYXJhbXzrsJTrnozssrTsnbg=' | base64 -d)"
+          pattern="zefra|제프라|solpu|솔푸|baram|바람체인"
           if grep -rIil -E "$pattern" --exclude-dir=.git --exclude=test.yml .; then
             echo "Other project names found. Failing."; exit 1
           fi

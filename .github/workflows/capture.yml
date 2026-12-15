@@ -1,0 +1,20 @@
+name: capture
+# Saves real replies from public sources to the "capture" branch, used as replay test data.
+on:
+  push:
+    paths: ['tools/capture_sources.py', '.github/workflows/capture.yml']
+  workflow_dispatch:
+concurrency: { group: capture, cancel-in-progress: false }
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/capture_sources.py /tmp/capture
+      - name: Publish
+        run: |
+          git checkout -q --orphan capture-new && git rm -rqf . && cp /tmp/capture/* .
+          git config user.name "inbox-bot"; git config user.email "inbox-bot@users.noreply.github.com"
+          git add -A && git commit -qm "capture" && git push -qf origin HEAD:capture

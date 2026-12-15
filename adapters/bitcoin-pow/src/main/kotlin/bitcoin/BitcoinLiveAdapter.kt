@@ -11,14 +11,15 @@ import java.security.MessageDigest
 import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 
-class BitcoinLiveConfig(
+class BitcoinLiveConfig @JvmOverloads constructor(
     sources: List<String>,
     val checkpointHeight: Long,
     checkpointHash: String,
     val confirmationDepth: Int = 6,
     val maxHeadersPerRun: Int = 2016,
     val dataLimitBytes: Long = 2_000_000,
-    val timeoutSeconds: Long = 10
+    val timeoutSeconds: Long = 10,
+    val maxRequestsPerRun: Int = 300
 ) {
     val sources: List<String> = sources.map { normalizeSource(it) }
     val checkpointHash: String = checkpointHash.lowercase(Locale.ROOT)
@@ -33,6 +34,7 @@ class BitcoinLiveConfig(
         require(maxHeadersPerRun in 1..2016) { "MAX_HEADERS_PER_RUN_INVALID" }
         require(dataLimitBytes in 1..2_000_000L) { "DATA_LIMIT_INVALID" }
         require(timeoutSeconds in 1..60) { "TIMEOUT_INVALID" }
+        require(maxRequestsPerRun in 8..10_000) { "MAX_REQUESTS_INVALID" }
     }
 
     companion object {
@@ -96,14 +98,24 @@ object UrlGetTransport : HttpGetTransport {
 private data class PlannedPoint(val point: FinalizedPoint, val tipHeights: List<Long>, val endpointIndexes: List<Int>)
 
 /** Reads Esplora block-height/header endpoints from 2–3 independent HTTPS sources. */
-class BitcoinLiveAdapter(
+class BitcoinLiveAdapter @JvmOverloads constructor(
     private val config: BitcoinLiveConfig,
-    private val http: HttpGetTransport = UrlGetTransport
+    private val http: HttpGetTransport = UrlGetTransport,
+    private val pause: (Long) -> Unit = { Thread.sleep(it) }
 ) : ChainAdapter {
     override val adapterId: String = "bitcoin-pow-mainnet-v1"
     private var usedBytes: Long = 0
+    private var requestCount: Int = 0
     private val usedSources = linkedSetOf<String>()
+    private val batchCache = mutableMapOf<Long, List<BatchItem>?>()
     private var plan: PlannedPoint? = null
+    /** Highest checkpoint candidate fully verified during the most recent fetch. */
+    @Volatile var nextCheckpointCandidate: FinalizedPoint? = null
+        private set
+    @Volatile var shouldContinueNextRun: Boolean = false
+        private set
+
+    fun requestUsage(): Int = requestCount
 
     @Synchronized override fun latestFinalized(): FinalizedPoint {
         resetRun()
@@ -136,36 +148,66 @@ class BitcoinLiveAdapter(
             require(point == planned.point) { "FINALIZED_POINT_CHANGED" }
             require(point.height > config.checkpointHeight) { "NO_NEW_CONFIRMED_HEADERS" }
 
-            val checkpointHashes = planned.endpointIndexes.associateWith { i -> getBlockHash(config.sources[i], config.checkpointHeight) }
-            val checkpointAgreement = quorum(checkpointHashes, "CHECKPOINT_SOURCE_DISAGREEMENT")
-            require(checkpointAgreement.value.equals(config.checkpointHash, true)) { "TRUST_CHECKPOINT_MISMATCH" }
-            val anchorHeader = getHeaderFromSources(checkpointAgreement.sources, config.checkpointHash)
+            nextCheckpointCandidate = FinalizedPoint(config.checkpointHeight, config.checkpointHash)
+            shouldContinueNextRun = false
+            batchCache.clear()
+            val primary = planned.endpointIndexes.first()
+            val primarySource = config.sources[primary]
+            // Every agreeing source must place the pinned hash at the checkpoint height.
+            val secondary = planned.endpointIndexes.drop(1)
+            planned.endpointIndexes.forEach { i ->
+                require(getBlockHash(config.sources[i], config.checkpointHeight).equals(config.checkpointHash, true)) {
+                    if (i == primary) "TRUST_CHECKPOINT_MISMATCH" else "CHECKPOINT_SOURCE_DISAGREEMENT"
+                }
+            }
+            // One source is enough here: the header must hash to the pinned checkpoint hash.
+            val anchorHeader = getHeaderByHash(primarySource, config.checkpointHash)
             require(anchorHeader.hash.equals(config.checkpointHash, true)) { "TRUST_CHECKPOINT_HEADER_HASH_MISMATCH" }
             BitcoinPowVerifier.checkProofOfWork(anchorHeader)
 
             val forwardHeaders = ArrayList<BitcoinHeader>()
             val retargetContexts = linkedMapOf<Long, ByteArray>()
             var height = config.checkpointHeight + 1
+            // Each header is checked once, starting from the last verified one.
+            var verifiedHeight = config.checkpointHeight
+            var verifiedHeader = anchorHeader
+            var pending = ArrayList<BitcoinHeader>()
+            var chainWork = anchorHeader.work
             while (height <= point.height) {
                 if (height % BitcoinPowVerifier.RETARGET_INTERVAL == 0L) {
                     val contextHeight = height - BitcoinPowVerifier.RETARGET_INTERVAL
-                    val context = getHeaderAtHeight(planned.endpointIndexes, contextHeight)
+                    val context = getHeaderAtHeight(primarySource, contextHeight)
                     retargetContexts[contextHeight] = context.raw
                 }
-                val header = getHeaderAtHeight(planned.endpointIndexes, height)
+                val header = getHeaderAtHeight(primarySource, height)
+                if (height == point.height || height % 144L == 0L) {
+                    secondary.forEach { i ->
+                        val otherHash = getBlockHash(config.sources[i], height)
+                        require(otherHash.equals(header.hash, true)) { "SECONDARY_SAMPLE_MISMATCH:$height" }
+                    }
+                }
                 forwardHeaders += header
+                pending += header
+                if (height % 10L == 0L || height == point.height) {
+                    val segment = BitcoinPowVerifier.verify((listOf(verifiedHeader) + pending).map { it.raw },
+                        verifiedHeight, verifiedHeader.hash, retargetContexts)
+                    chainWork = chainWork.add(segment.chainWork).subtract(verifiedHeader.work)
+                    verifiedHeight = height
+                    verifiedHeader = segment.finalHeader
+                    pending = ArrayList()
+                    nextCheckpointCandidate = FinalizedPoint(height, verifiedHeader.hash)
+                }
                 height++
             }
             val allHeaders = listOf(anchorHeader) + forwardHeaders
-            val pow = BitcoinPowVerifier.verify(allHeaders.map { it.raw }, config.checkpointHeight,
-                config.checkpointHash, retargetContexts)
-            require(pow.finalHeader.hash.equals(point.blockHash, true)) { "FINALIZED_HASH_MISMATCH" }
+            require(verifiedHeight == point.height && verifiedHeader.hash.equals(point.blockHash, true)) { "FINALIZED_HASH_MISMATCH" }
+            nextCheckpointCandidate = point
             val meta = BitcoinEvidenceMeta(
                 anchorHeight = config.checkpointHeight,
                 anchorHash = config.checkpointHash,
                 observedTipHeights = planned.tipHeights,
                 confirmationDepth = config.confirmationDepth,
-                claimedWork = pow.chainWork,
+                claimedWork = chainWork,
                 retargetStartHeaders = retargetContexts
             )
             val fingerprints = planned.endpointIndexes.map { sourceFingerprint(config.sources[it]) }.distinct().sorted()
@@ -179,7 +221,9 @@ class BitcoinLiveAdapter(
             )
             EvidenceFetch(evidence, DataUsage(usedBytes, config.dataLimitBytes), emptyList(), fingerprints)
         } catch (t: Exception) {
+            if (t.message == "REQUEST_LIMIT_REACHED") shouldContinueNextRun = true
             reasons += (t.message ?: t.javaClass.simpleName)
+            if (shouldContinueNextRun) reasons += "다음 실행에서 이어서"
             EvidenceFetch(null, DataUsage(usedBytes, config.dataLimitBytes), reasons, usedSources.map(::sourceFingerprint).sorted())
         }
     }
@@ -187,38 +231,79 @@ class BitcoinLiveAdapter(
     override fun refreshTrust(current: TrustSnapshot): TrustSnapshot = current
     override fun dataUsage(): DataUsage = DataUsage(usedBytes, config.dataLimitBytes)
 
-    private fun resetRun() { usedBytes = 0; usedSources.clear(); plan = null }
+    private fun resetRun() { usedBytes = 0; requestCount = 0; usedSources.clear(); plan = null; nextCheckpointCandidate = null; shouldContinueNextRun = false }
 
     private fun get(source: String, path: String): String {
         val url = source + path
         usedSources += source
-        usedBytes = Math.addExact(usedBytes, url.toByteArray(Charsets.UTF_8).size.toLong())
-        require(usedBytes <= config.dataLimitBytes) { "DATA_LIMIT_EXCEEDED" }
-        val remaining = (config.dataLimitBytes - usedBytes).coerceAtLeast(0)
-        val response = http.get(url, config.timeoutSeconds, remaining)
-        usedBytes = Math.addExact(usedBytes, response.body.size.toLong())
-        require(usedBytes <= config.dataLimitBytes) { "DATA_LIMIT_EXCEEDED" }
+        var response = attempt(url)
+        if (response.status == 429) {
+            pause(RETRY_PAUSE_MS)
+            response = attempt(url)
+        }
         require(response.status == 200) { if (response.status in 300..399) "HTTP_REDIRECT_REJECTED:${response.status}" else "HTTP_STATUS:${response.status}" }
         return response.body.toString(Charsets.UTF_8)
     }
 
-    private fun getBlockHash(source: String, height: Long): String = get(source, "/block-height/$height").trim().lowercase(Locale.ROOT)
-
-    private fun getHeaderFromSources(indexes: List<Int>, hash: String): BitcoinHeader {
-        val headers = indexes.associateWith { i -> get(config.sources[i], "/block/$hash/header").trim().lowercase(Locale.ROOT) }
-        return BitcoinHeader.fromHex(quorum(headers, "HEADER_SOURCE_DISAGREEMENT").value)
+    /** One HTTP attempt; retries count against the same request and byte budgets. */
+    private fun attempt(url: String): RpcResponse {
+        if (requestCount >= config.maxRequestsPerRun) throw IllegalStateException("REQUEST_LIMIT_REACHED")
+        usedBytes = Math.addExact(usedBytes, url.toByteArray(Charsets.UTF_8).size.toLong())
+        require(usedBytes <= config.dataLimitBytes) { "DATA_LIMIT_EXCEEDED" }
+        requestCount++
+        val response = http.get(url, config.timeoutSeconds, config.dataLimitBytes - usedBytes)
+        usedBytes = Math.addExact(usedBytes, response.body.size.toLong())
+        require(usedBytes <= config.dataLimitBytes) { "DATA_LIMIT_EXCEEDED" }
+        return response
     }
 
-    private fun getHeaderAtHeight(indexes: List<Int>, height: Long): BitcoinHeader {
-        val hashes = indexes.associateWith { i -> getBlockHash(config.sources[i], height) }
-        val agreedHashes = quorum(hashes, "BLOCK_HASH_DISAGREEMENT:$height")
-        require(agreedHashes.value.matches(Regex("[0-9a-f]{64}"))) { "BLOCK_HASH_INVALID:$height" }
-        val headerText = agreedHashes.sources.associateWith { i ->
-            get(config.sources[i], "/block/${agreedHashes.value}/header").trim().lowercase(Locale.ROOT)
+    private fun getBlockHash(source: String, height: Long): String = get(source, "/block-height/$height").trim().lowercase(Locale.ROOT)
+
+    private fun getHeaderByHash(source: String, hash: String): BitcoinHeader =
+        BitcoinHeader.fromHex(get(source, "/block/$hash/header").trim().lowercase(Locale.ROOT))
+
+    private fun getHeaderAtHeight(source: String, height: Long): BitcoinHeader {
+        val batchStart = (height / 10L) * 10L
+        // Esplora returns blocks descending from the requested height; match by the
+        // explicit height field so a server that clamps a request to its tip is safe too.
+        val batch = if (batchCache.containsKey(batchStart)) batchCache[batchStart] else {
+            runCatching { parseBatch(get(source, "/blocks/${batchStart + 9L}")) }.getOrNull().also { batchCache[batchStart] = it }
         }
-        val header = BitcoinHeader.fromHex(quorum(headerText, "HEADER_DISAGREEMENT:$height").value)
-        require(header.hash == agreedHashes.value) { "HEADER_HASH_DOES_NOT_MATCH_HEIGHT:$height" }
+        val entry = batch?.firstOrNull { it.height == height }
+        if (entry != null && entry.complete()) {
+            val raw = reconstructHeader(entry)
+            val header = BitcoinHeader.fromBytes(raw)
+            require(header.hash.equals(entry.id, true)) { "BATCH_BLOCK_ID_MISMATCH:$height" }
+            return header
+        }
+        // Older/incomplete Esplora responses fall back to the original hash + raw-header path.
+        val hash = getBlockHash(source, height)
+        require(hash.matches(Regex("[0-9a-f]{64}"))) { "BLOCK_HASH_INVALID:$height" }
+        val header = getHeaderByHash(source, hash)
+        require(header.hash.equals(hash, true)) { "HEADER_HASH_DOES_NOT_MATCH_HEIGHT:$height" }
         return header
+    }
+
+    private data class BatchItem(val id: String?, val height: Long?, val version: Long?, val previous: String?, val merkle: String?, val timestamp: Long?, val bits: Long?, val nonce: Long?) {
+        fun complete() = id != null && height != null && version != null && previous != null && merkle != null &&
+            timestamp != null && bits != null && nonce != null
+    }
+    private fun parseBatch(json: String): List<BatchItem> {
+        val objects = FlatJsonObjects.parse(json)
+        require(objects.isNotEmpty()) { "BATCH_FIELDS_MISSING" }
+        return objects.map { o -> BatchItem(o["id"], o["height"]?.toLongOrNull(), o["version"]?.toLongOrNull()?.let(::unsigned32),
+            o["previousblockhash"], o["merkle_root"], o["timestamp"]?.toLongOrNull(), o["bits"]?.toLongOrNull(), o["nonce"]?.toLongOrNull()) }
+    }
+    /** Block versions are signed 32-bit values in JSON but four raw bytes in the header. */
+    private fun unsigned32(value: Long): Long = if (value in Int.MIN_VALUE.toLong()..-1L) value and 0xffff_ffffL else value
+
+    private fun reconstructHeader(b: BatchItem): ByteArray {
+        require(b.id?.matches(Regex("[0-9a-fA-F]{64}")) == true && b.height != null && b.version != null && b.previous != null && b.merkle != null && b.timestamp != null && b.bits != null && b.nonce != null) { "BATCH_FIELDS_MISSING" }
+        require(b.previous.matches(Regex("[0-9a-fA-F]{64}")) && b.merkle.matches(Regex("[0-9a-fA-F]{64}"))) { "BATCH_FIELDS_INVALID" }
+        val raw = ByteArray(80)
+        fun u32(offset: Int, value: Long) { require(value in 0..0xffff_ffffL); repeat(4) { raw[offset + it] = (value ushr (it * 8)).toByte() } }
+        u32(0,b.version); BitcoinHeader.hexToBytes(b.previous).reversedArray().copyInto(raw,4); BitcoinHeader.hexToBytes(b.merkle).reversedArray().copyInto(raw,36); u32(68,b.timestamp); u32(72,b.bits); u32(76,b.nonce)
+        return raw
     }
 
     private data class Agreement(val value: String, val sources: List<Int>)
@@ -231,9 +316,83 @@ class BitcoinLiveAdapter(
 
     companion object {
         const val MAINNET_CHAIN_ID = "bitcoin-mainnet"
+        private const val RETRY_PAUSE_MS = 1_000L
         private fun sourceFingerprint(source: String) = sha256(source.lowercase(Locale.ROOT))
         private fun sha256(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+}
+
+/**
+ * Reads only the direct string/number fields of each object in a JSON array. Nested values
+ * (for example the "extras" block some Esplora servers add) are skipped, never mixed in.
+ */
+internal object FlatJsonObjects {
+    private const val MAX_DEPTH = 32
+    private val NUMBER = Regex("-?\\d+")
+
+    fun parse(json: String): List<Map<String, String>> = Cursor(json).array()
+
+    private class Cursor(private val s: String) {
+        private var p = 0
+        fun array(): List<Map<String, String>> {
+            val out = ArrayList<Map<String, String>>()
+            expect('[')
+            if (peek() == ']') { p++; return finish(out) }
+            while (true) {
+                out += obj()
+                when (next()) { ',' -> Unit; ']' -> return finish(out); else -> fail() }
+            }
+        }
+        private fun finish(out: List<Map<String, String>>): List<Map<String, String>> { space(); if (p != s.length) fail(); return out }
+        private fun obj(): Map<String, String> {
+            val out = HashMap<String, String>()
+            expect('{')
+            if (peek() == '}') { p++; return out }
+            while (true) {
+                if (peek() != '"') fail()
+                val key = string()
+                expect(':')
+                val scalar = value(1)
+                if (scalar != null && out.put(key, scalar) != null) fail()
+                when (next()) { ',' -> Unit; '}' -> return out; else -> fail() }
+            }
+        }
+        /** Returns a string or integer; everything else is skipped and returns null. */
+        private fun value(depth: Int): String? {
+            if (depth > MAX_DEPTH) fail()
+            when (peek()) {
+                '"' -> return string()
+                '{' -> { p++; if (peek() == '}') { p++; return null }
+                    while (true) { if (peek() != '"') fail(); string(); expect(':'); value(depth + 1)
+                        when (next()) { ',' -> Unit; '}' -> return null; else -> fail() } } }
+                '[' -> { p++; if (peek() == ']') { p++; return null }
+                    while (true) { value(depth + 1); when (next()) { ',' -> Unit; ']' -> return null; else -> fail() } } }
+                else -> {
+                    val start = p
+                    while (p < s.length && s[p] !in ",]} \n\r\t") p++
+                    if (p == start) fail()
+                    return s.substring(start, p).takeIf(NUMBER::matches)
+                }
+            }
+        }
+        private fun string(): String {
+            p++
+            val out = StringBuilder()
+            while (p < s.length) {
+                val c = s[p++]
+                if (c == '"') return out.toString()
+                // Escapes never occur in the fields used here; keep them verbatim.
+                out.append(c)
+                if (c == '\\') { if (p >= s.length) fail(); out.append(s[p++]) }
+            }
+            fail()
+        }
+        private fun space() { while (p < s.length && s[p].isWhitespace()) p++ }
+        private fun peek(): Char { space(); return if (p < s.length) s[p] else fail() }
+        private fun next(): Char = peek().also { p++ }
+        private fun expect(c: Char) { if (next() != c) fail() }
+        private fun fail(): Nothing = throw IllegalArgumentException("JSON_INVALID")
     }
 }
 

@@ -77,28 +77,90 @@ class BitcoinLiveAdapterTest {
         assertTrue(fetched.reasons.any { it.contains("TRUST_CHECKPOINT_MISMATCH") || it.contains("CHECKPOINT_SOURCE_DISAGREEMENT") })
     }
 
+    @Test fun batchReconstructionRejectsBlockIdMismatch() {
+        val chain = chain(6)
+        val delegate = FakeHttp(chain)
+        val corrupt = object : HttpGetTransport {
+            override fun get(url: String, timeoutSeconds: Long, maxBytes: Long): RpcResponse {
+                val response = delegate.get(url, timeoutSeconds, maxBytes)
+                return if (url.contains("/blocks/")) RpcResponse(200, response.body.toString(Charsets.UTF_8)
+                    .replace(Regex("\\\"id\\\":\\\"[0-9a-f]{64}\\\""), "\\\"id\\\":\\\"${"ff".repeat(32)}\\\"").toByteArray()) else response
+            }
+        }
+        val adapter = BitcoinLiveAdapter(config(confirmationDepth = 2), corrupt)
+        val result = adapter.fetchEvidence(adapter.latestFinalized())
+        assertNull(result.evidence)
+        assertTrue(result.reasons.any { it.contains("BATCH_BLOCK_ID_MISMATCH") })
+    }
+
+    @Test fun incompleteBatchFieldsFallBackToSingleHeaderEndpoints() {
+        val delegate = FakeHttp(chain(6))
+        val incomplete = object : HttpGetTransport {
+            override fun get(url: String, timeoutSeconds: Long, maxBytes: Long): RpcResponse {
+                val response = delegate.get(url, timeoutSeconds, maxBytes)
+                return if (url.contains("/blocks/")) RpcResponse(200, response.body.toString(Charsets.UTF_8)
+                    .replace(Regex(",\\\"nonce\\\":\\d+"), "").toByteArray()) else response
+            }
+        }
+        val adapter = BitcoinLiveAdapter(config(confirmationDepth = 2), incomplete)
+        assertNotNull(adapter.fetchEvidence(adapter.latestFinalized()).evidence)
+    }
+
+    @Test fun secondarySampleMismatchFails() {
+        val delegate = FakeHttp(chain(6))
+        val target = BASE + 5
+        var targetReads = 0
+        val changedSample = object : HttpGetTransport {
+            override fun get(url: String, timeoutSeconds: Long, maxBytes: Long): RpcResponse {
+                val response = delegate.get(url, timeoutSeconds, maxBytes)
+                if (url.startsWith("https://two.example/api/block-height/$target")) {
+                    targetReads++
+                    if (targetReads > 1) return RpcResponse(200, "ff".repeat(32).toByteArray())
+                }
+                return response
+            }
+        }
+        val adapter = BitcoinLiveAdapter(config(confirmationDepth = 2), changedSample)
+        val result = adapter.fetchEvidence(adapter.latestFinalized())
+        assertNull(result.evidence)
+        assertTrue(result.reasons.any { it.contains("SECONDARY_SAMPLE_MISMATCH") })
+    }
+
+    @Test fun requestCapStopsAndExposesVerifiedResumeCandidate() {
+        val adapter = BitcoinLiveAdapter(
+            BitcoinLiveConfig(sources, BASE, BASE_HASH, confirmationDepth = 2, maxRequestsPerRun = 8), FakeHttp(chain(20))
+        )
+        val point = adapter.latestFinalized()
+        val result = adapter.fetchEvidence(point)
+        assertNull(result.evidence)
+        assertTrue(adapter.requestUsage() <= 8)
+        assertTrue(adapter.shouldContinueNextRun)
+        assertEquals(BASE, adapter.nextCheckpointCandidate?.height)
+        assertTrue(result.reasons.contains("다음 실행에서 이어서"))
+    }
+
+    @Test fun retries429OnceAndCountsBothRequests() {
+        val delegate = FakeHttp(chain(6))
+        var throttled = false
+        var calls = 0
+        val with429 = object : HttpGetTransport {
+            override fun get(url: String, timeoutSeconds: Long, maxBytes: Long): RpcResponse {
+                calls++
+                if (!throttled && url.endsWith("/blocks/tip/height")) { throttled = true; return RpcResponse(429, "busy".toByteArray()) }
+                return delegate.get(url, timeoutSeconds, maxBytes)
+            }
+        }
+        val adapter = BitcoinLiveAdapter(config(confirmationDepth = 2), with429)
+        val point = adapter.latestFinalized()
+        assertNotNull(adapter.fetchEvidence(point).evidence)
+        assertEquals(calls, adapter.requestUsage())
+    }
+
     private fun config(checkpointHash: String = BASE_HASH, confirmationDepth: Int = 1,
         maxHeadersPerRun: Int = 2016, dataLimitBytes: Long = 2_000_000) = BitcoinLiveConfig(
         sources, BASE, checkpointHash, confirmationDepth, maxHeadersPerRun, dataLimitBytes)
 
     private fun chain(size: Int): List<ByteArray> = REAL_HEADERS.take(size + 1)
-
-    private fun makeHeader(previousDisplayHash: String, bits: Long, timestamp: Long): ByteArray {
-        val b = ByteArray(80)
-        put32(b, 0, 1)
-        BitcoinHeader.hexToBytes(previousDisplayHash).reversedArray().copyInto(b, 4)
-        ByteArray(32) { it.toByte() }.copyInto(b, 36)
-        put32(b, 68, timestamp)
-        put32(b, 72, bits)
-        var nonce = 0L
-        while (true) {
-            put32(b, 76, nonce)
-            if (runCatching { BitcoinPowVerifier.checkProofOfWork(BitcoinHeader.fromBytes(b)) }.isSuccess) return b.copyOf()
-            nonce++
-        }
-    }
-
-    private fun put32(bytes: ByteArray, offset: Int, value: Long) { repeat(4) { bytes[offset + it] = (value ushr (it * 8)).toByte() } }
 
     private class FakeHttp(private val chain: List<ByteArray>, private val disagreeTip: Boolean = false) : HttpGetTransport {
         private val parsed = chain.map(BitcoinHeader::fromBytes)
@@ -107,6 +169,13 @@ class BitcoinLiveAdapterTest {
             val path = url.removePrefix(sourcesForTest[index])
             val body = when {
                 path == "/blocks/tip/height" -> (BASE + if (disagreeTip && index == 1) chain.lastIndex - 1 else chain.lastIndex).toString()
+                path.startsWith("/blocks/") -> {
+                    val start = minOf(path.substringAfterLast('/').toInt() - BASE.toInt(), parsed.lastIndex)
+                    (start downTo maxOf(start - 9, 0)).joinToString(prefix = "[", postfix = "]") { i ->
+                        val h = parsed[i]
+                        "{\"id\":\"${h.hash}\",\"height\":${BASE + i},\"version\":${h.version},\"previousblockhash\":\"${h.previousHash}\",\"merkle_root\":\"${h.merkleRoot}\",\"timestamp\":${h.timestamp},\"bits\":${h.bits},\"nonce\":${h.nonce}}"
+                    }
+                }
                 path.startsWith("/block-height/") -> {
                     val height = (path.substringAfterLast('/').toLong() - BASE).toInt()
                     if (disagreeTip && index == 1 && height == chain.lastIndex - 1) "ff".repeat(32)

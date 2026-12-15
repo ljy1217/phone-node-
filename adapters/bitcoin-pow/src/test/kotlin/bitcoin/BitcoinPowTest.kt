@@ -42,26 +42,6 @@ class BitcoinPowTest {
         assertTrue(result.reasons.contains("BITCOIN_TRUST_CHECKPOINT_REQUIRED"))
     }
 
-    private fun makeHeader(previousDisplayHash: String, bits: Long, timestamp: Long): ByteArray {
-        val b = ByteArray(80)
-        put32(b, 0, 1)
-        val prev = BitcoinHeader.hexToBytes(previousDisplayHash).reversedArray()
-        prev.copyInto(b, 4)
-        ByteArray(32) { it.toByte() }.copyInto(b, 36)
-        put32(b, 68, timestamp)
-        put32(b, 72, bits)
-        var nonce = 0L
-        while (true) {
-            put32(b, 76, nonce)
-            if (runCatching { BitcoinPowVerifier.checkProofOfWork(BitcoinHeader.fromBytes(b)) }.isSuccess) return b.copyOf()
-            nonce++
-        }
-    }
-
-    private fun put32(bytes: ByteArray, offset: Int, value: Long) {
-        repeat(4) { bytes[offset + it] = (value ushr (8 * it)).toByte() }
-    }
-
     companion object {
         const val GENESIS_HASH = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
         const val GENESIS_BITS = 0x1d00ffffL
