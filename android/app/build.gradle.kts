@@ -10,8 +10,8 @@ android {
         applicationId = "org.publicphoneverifier.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0"
+        versionCode = 20
+        versionName = "2.0"
         // Phones must have a hardware-backed key. Only the emulator test build (bench) turns this on.
         resValue("bool", "allow_software_key", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -28,6 +28,7 @@ dependencies {
     implementation(project(":bitcoin-pow"))
     implementation(project(":ethereum-sync-committee"))
     implementation(project(":solana-alpenglow"))
+    implementation(project(":signed-log"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.85")

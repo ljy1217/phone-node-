@@ -20,6 +20,7 @@ internal sealed interface PondAction {
     data object Auto : PondAction
     data object CheckNow : PondAction
     data object Export : PondAction
+    data object Sample : PondAction
     data object BitcoinSources : PondAction
 }
 
@@ -34,6 +35,9 @@ internal class PondView(context: Context) : View(context) {
     var onAction: (PondAction) -> Unit = {}
     var tab = Tab.HOME
         set(value) { field = value; describe(); invalidate() }
+    /** Result line of the sample part; empty until the owner tries it. */
+    var sample = ""
+        set(value) { field = value; invalidate() }
     private var state: HomeState? = null
     private val hits = ArrayList<Pair<RectF, () -> Unit>>()
     private var s = 1f
@@ -188,11 +192,15 @@ internal class PondView(context: Context) : View(context) {
             tap(745f, top, 918f, top + 160f) { onAction(PondAction.Toggle(row.chain)) }
         }
         card(24f, 1161f, 918f, 1421f, 36f, TINT)
-        text("이렇게 확인합니다", 60f, 1204f, 30f, INK, true)
-        listOf("서로 다른 공개 서버의 값을 받아 대조합니다.", "블록의 증거를 휴대폰이 직접 계산해 확인합니다.",
-            "하나라도 다르면 거부하고 기록으로 남깁니다.", "솔라나 검증자 명단은 세 곳이 같을 때만 믿습니다.").forEachIndexed { i, t ->
-            dot(74f, 1254f + i * 41f, Light.BLUE, 7f); text(t, 98f, 1254f + i * 41f, 26f, SOFT, max = 790f)
-        }
+        badge("부품", 0xFFB48CF5.toInt(), 0xFF7427DD.toInt(), 106f, 1243f, 46f)
+        text("기기 기록 견본", 180f, 1216f, 36f, INK, true, max = 480f)
+        text("산업용 부품을 끼워 보는 시험입니다.", 180f, 1268f, 25f, SOFT, max = 480f)
+        fill.shader = null; fill.color = PURPLE
+        c.drawRoundRect(box(706f, 1212f, 882f, 1274f), 31 * s, 31 * s, fill)
+        text("시험하기", 794f, 1243f, 29f, Color.WHITE, true, MID)
+        rule(54f, 889f, 1322f)
+        text(sample.ifEmpty { "지어낸 기록으로 휴대폰 안에서만 돌립니다. 검증 기록에는 들어가지 않습니다." }, 60f, 1371f, 26f, SOFT, max = 822f)
+        tap(24f, 1161f, 918f, 1421f) { onAction(PondAction.Sample) }
     }
 
     private fun settings(h: HomeState) {
@@ -315,6 +323,10 @@ internal class PondView(context: Context) : View(context) {
             ChainChoice.BITCOIN -> Triple(0xFFFFB54A.toInt(), 0xFFF07A13.toInt(), "BTC")
             ChainChoice.ETHEREUM -> Triple(0xFF8FA6FF.toInt(), 0xFF4254C8.toInt(), "ETH")
         }
+        badge(label, from, to, x, y, r)
+    }
+
+    private fun badge(label: String, from: Int, to: Int, x: Float, y: Float, r: Float) {
         val cx = px(x); val cy = py(y); val q = r * s
         fill.color = Color.WHITE
         fill.shader = LinearGradient(cx - q, cy - q, cx + q, cy + q, from, to, Shader.TileMode.CLAMP)

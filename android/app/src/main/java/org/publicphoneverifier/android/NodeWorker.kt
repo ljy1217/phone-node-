@@ -8,6 +8,7 @@ import android.os.Process
 import android.os.SystemClock
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import core.PartOutcome
 import core.ResultStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -52,9 +53,9 @@ internal class NodeWorker(app: Context, params: WorkerParameters) : CoroutineWor
         val pool = Executors.newSingleThreadExecutor()
         try {
             val info = key.getOrThrow()
-            val done = CompletableDeferred<kotlin.Result<ChainOutcome>>()
+            val done = CompletableDeferred<kotlin.Result<PartOutcome>>()
             pool.execute { done.complete(runCatching { checks.run(chain) }) }
-            var finished: kotlin.Result<ChainOutcome>? = null
+            var finished: kotlin.Result<PartOutcome>? = null
             while (finished == null) {
                 val stop = stopReason(cycleStart)
                 if (stop != null) { reason = stop; stopped = true; break }
@@ -66,7 +67,8 @@ internal class NodeWorker(app: Context, params: WorkerParameters) : CoroutineWor
                 val record = checked.result.record
                 if (checked.result.status == ResultStatus.VERIFIED && record != null) {
                     RecordStore(applicationContext, chain).save(record, signer.signRecord(record), info.hardware, System.currentTimeMillis(), chainHash)
-                    checked.afterSaved(record)
+                    checks.commit(chain, checked)
+                    if (chain == ChainChoice.BITCOIN) CheckpointStore(applicationContext).advanceAfterVerified(record)
                     outcome = RunOutcome.VERIFIED; reason = "OK"; height = record.slot
                 } else {
                     reason = checked.result.reasons.firstOrNull() ?: checked.result.status.name

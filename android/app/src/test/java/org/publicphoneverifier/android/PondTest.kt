@@ -28,7 +28,7 @@ class PondTest {
     private fun run(chain: ChainChoice, outcome: RunOutcome, reason: String, minutesAgo: Long, height: Long? = null) = ExecutionMeasurement(
         now - minutesAgo * 60_000, now - minutesAgo * 60_000 + 2_000, 2_000, 10_180, 2, 82, 82, 320, 321, true, true, "${outcome.name}:$reason", chain.name, 900, height)
     private fun input(ready: WifiReadiness = this.ready, selected: ChainChoice = ChainChoice.SOLANA, empty: Boolean = false, solana: NodeStatusStore.Chain? = null) = HomeState.Input(
-        now, "Galaxy S24", "폰드 1", ready, BatteryReading(325, true, 82), true, selected, ChainChoice.entries, null,
+        now, "Galaxy S24", "폰드 2", ready, BatteryReading(325, true, 82), true, selected, ChainChoice.entries, null,
         if (empty) ChainChoice.entries.associateWith { NodeStatusStore.Chain(0, null, "", null, 0) } else mapOf(
             ChainChoice.SOLANA to (solana ?: NodeStatusStore.Chain(now - 60_000, RunOutcome.VERIFIED, "OK", 481_703_185, now - 60_000)),
             ChainChoice.BITCOIN to NodeStatusStore.Chain(now - 60_000, RunOutcome.NO_NEW_BLOCK, "NO_NEW_CONFIRMED_HEADERS", 980_235, now - 60_000),
@@ -40,7 +40,7 @@ class PondTest {
         if (empty) null else "#A7F3D9", "StrongBox", "구글 인증서로 확인됨")
 
     private fun view(width: Int, height: Int, state: HomeState, tab: Tab = Tab.HOME) = PondView(context).apply {
-        this.tab = tab; show(state)
+        this.tab = tab; show(state); if (tab == Tab.NETWORK) sample = "정상 기록 12줄 확인, 조작 4건 모두 거부"
         measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
         layout(0, 0, width, height)
     }
@@ -91,8 +91,8 @@ class PondTest {
             v.onAction = { got += it }; v.draw(Canvas(Bitmap.createBitmap(1080, 2280, Bitmap.Config.ARGB_8888)))
             v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, x * 1080 / 941f, y * 2280 / 1640f, 0))
         }
-        tap(Tab.HOME, 400f, 480f); tap(Tab.NETWORK, 838f, 450f); tap(Tab.SETTINGS, 400f, 455f); tap(Tab.SETTINGS, 400f, 640f); tap(Tab.SETTINGS, 400f, 820f)
-        assertEquals(listOf(PondAction.NextChain, PondAction.Toggle(ChainChoice.SOLANA), PondAction.Auto, PondAction.CheckNow, PondAction.Export), got)
+        tap(Tab.HOME, 400f, 480f); tap(Tab.NETWORK, 838f, 450f); tap(Tab.SETTINGS, 400f, 455f); tap(Tab.SETTINGS, 400f, 640f); tap(Tab.SETTINGS, 400f, 820f); tap(Tab.NETWORK, 400f, 1300f)
+        assertEquals(listOf(PondAction.NextChain, PondAction.Toggle(ChainChoice.SOLANA), PondAction.Auto, PondAction.CheckNow, PondAction.Export, PondAction.Sample), got)
         assertEquals(Tab.INFO, tap(Tab.HOME, 808f, 1530f).tab)
     }
 
@@ -114,23 +114,19 @@ class PondTest {
         assertThrows(IllegalArgumentException::class.java) { store(ChainChoice.SOLANA).save(record(99, "solana:mainnet-beta"), byteArrayOf(1), "TEE", 2) }
     }
 
-    @Test fun ethereumStateStartsPinnedMovesForwardAndSurvivesDamage() {
-        val store = EthereumStateStore(context); val start = store.load()
-        assertEquals(ethereum.EthereumCheckpoint.SLOT, start.finalizedSlot)
-        store.save(start.copy(finalizedSlot = start.finalizedSlot + 32, finalizedRoot = "ab".repeat(32)))
-        assertEquals(start.finalizedSlot + 32, store.load().finalizedSlot)
-        assertThrows(IllegalArgumentException::class.java) { store.save(start) }
-        File(context.filesDir, "ethereum-light-state-v1.txt").writeText("ETHLC1|broken")
-        assertEquals(start.finalizedSlot, store.load().finalizedSlot)
+    @Test fun partsCannotSeeEachOthersFiles() {
+        fun info(id: String) = core.PartInfo(id, id, core.PartKind.INDUSTRY, 1, "x:$id", setOf("a.example.com"))
+        PartFiles(context, info("part-a")).write("state", "secret")
+        assertEquals("secret", PartFiles(context, info("part-a")).read("state")); assertNull(PartFiles(context, info("part-b")).read("state"))
     }
 
-    @Test fun solanaListIsReusedOnlyForItsEpochAndOnlyIfIntact() {
-        val store = SolanaRankMapStore(context)
-        store.save(solana.alpenglow.RankMap(1115, 7, listOf(solana.alpenglow.RankMember(0, "vote", "node", ByteArray(48) { 1 }, 7))))
-        assertEquals(7L, store.load(1115)!!.members.single().stake); assertNull(store.load(1116))
-        val file = File(context.filesDir, "solana-rank-map-v1.txt"); file.writeText(file.readText().replace("vote", "evil"))
-        assertNull(store.load(1115))
+    @Test fun everyChainPartFitsThePlug() {
+        val parts = listOf(bitcoin.BitcoinPart(listOf(BitcoinDefaults.SOURCE_ONE, BitcoinDefaults.SOURCE_TWO, BitcoinDefaults.SPARE), core.FinalizedPoint(1, "a".repeat(64))),
+            ethereum.EthereumPart(), solana.alpenglow.SolanaPart())
+        assertEquals(3, parts.map { it.info.id }.distinct().size); assertEquals(3, parts.map { it.info.domain }.distinct().size)
     }
+
+    @Test fun samplePartWorksInsideTheAppAndRefusesForgeries() = assertTrue(signedlog.SignedLogSample.run(AndroidEd25519Verifier()).passed)
 
     @Test fun cutOffMeasurementLineIsSkippedAndTotalsCarryOn() {
         val store = MeasurementStore(context) { now }

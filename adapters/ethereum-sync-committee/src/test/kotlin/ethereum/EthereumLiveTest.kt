@@ -112,6 +112,23 @@ class EthereumLiveTest {
         reject("BEACON_SOURCES_NOT_AT_SAME_SLOT", earlier, server(lodestar, JsonSlots.shift(publicnode, 0, -32)))
     }
 
+    @Test fun passesTheCommonPartExam() = testkit.PartContract.check(testkit.PartFixture({ EthereumPart(start = { earlier }) }, { url, _ ->
+        when { url.contains("/updates?") -> updatesFor(url); url.contains("chainsafe") -> lodestar; else -> publicnode }.toByteArray()
+    }, FinalizedPoint(EthereumCheckpoint.SLOT, EthereumCheckpoint.ROOT), captured, mutations = 120))
+
+    @Test fun partKeepsItsStateMovesForwardAndSurvivesDamage() {
+        val storage = MemoryStorage()
+        val raw = object : RawHttp { override fun send(url: String, jsonBody: String?, timeoutSeconds: Long, maxBytes: Long) =
+            HttpReply(200, (if (url.contains("chainsafe")) lodestar else publicnode).toByteArray()) }
+        fun host() = PartHost(raw, { storage }, JvmEd25519Verifier(), nowMillis = { captured }, pause = {})
+        val part = EthereumPart(start = { earlier })
+        val first = host().run(part, null); assertEquals(ResultStatus.VERIFIED, first.result.status, first.result.reasons.toString())
+        assertNull(storage.read("state")); host().commit(part, first)
+        assertEquals(EthereumCheckpoint.SLOT, EthereumLightState.decode(storage.read("state")!!).finalizedSlot)
+        assertEquals(listOf(EthereumLiveAdapter.NO_NEW), host().run(part, null).result.reasons)
+        storage.write("state", "ETHLC1|broken"); assertEquals(ResultStatus.VERIFIED, host().run(part, null).result.status)
+    }
+
     @Test fun slowerSourceIsAskedOnceMore() {
         var reads = 0
         val server = Server { url, _ -> if (url.contains("chainsafe")) ok(lodestar) else ok(if (reads++ == 0) JsonSlots.shift(publicnode, 0, -32) else publicnode) }

@@ -160,7 +160,7 @@ internal object PowerEstimate {
 
 internal object MeasurementTextFormatter {
     fun format(csv: String, summary: DailyMeasurementSummary, records: List<RecordStore.Saved>, chain: SavedCertificateChain?, days: List<String> = emptyList()): String = buildString {
-        appendLine("폰드 1 측정 기록·키 증명 내보내기")
+        appendLine("${StatusActivity.VERSION} 측정 기록·키 증명 내보내기")
         appendLine("오늘 작업 수: ${summary.runCount}")
         appendLine("오늘 받은 바이트 합계: ${summary.receivedBytes}")
         appendLine("오늘 배터리 변화(%p): ${summary.batteryChangePercentagePoints ?: "측정값 없음"}")
@@ -208,7 +208,7 @@ internal class MeasurementExporter(private val context: Context) {
 
     fun createShareUri(): Uri {
         val directory = File(context.cacheDir, "measurement-exports").apply { mkdirs() }
-        val file = File(directory, "pond1-measurements.txt")
+        val file = File(directory, "pond-measurements.txt")
         file.writeText(text(), Charsets.UTF_8)
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }

@@ -29,6 +29,10 @@ class OnDeviceTest {
         assertTrue(last, last.contains("VERIFIED") && !last.contains("UNVERIFIED"))
     }
 
+    @Test fun samplePart() {
+        val r = signedlog.SignedLogSample.run(AndroidEd25519Verifier())
+        Log.i("POND", "SHOT DEVICE SAMPLE $r"); assertTrue(r.passed)
+    }
     @Test fun bitcoin() = check(ChainChoice.BITCOIN)
     @Test fun ethereum() = check(ChainChoice.ETHEREUM)
     @Test fun solana() = check(ChainChoice.SOLANA)

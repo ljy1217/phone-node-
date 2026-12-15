@@ -158,6 +158,32 @@ class SolanaAlpenglowAdapterTest {
         assertEquals(ResultStatus.VERIFIED, r.result.status, r.result.reasons.toString())
     }
 
+    @Test fun `passes the common part exam`() {
+        fun reply(url: String, body: String?): ByteArray? = when {
+            body != null -> resource("vectors/official-rankmap-epoch-1115.json")
+            url.endsWith("/index.json") -> """{"cluster":"mainnet-beta","newest_finalized":{"slot":481700849,"block_id":"5bewLSFWTqaYiLjhkFa8LPK6uPkHUXVs4KLUwa4FmZnt"}}"""
+            url.contains("/voters/") -> resource("vectors/pipe-voters-epoch-1115.json")
+            url.endsWith("/481700849.json") -> resource("vectors/pipe-mainnet-slot-481700849.json")
+            else -> null
+        }?.toByteArray()
+        val expected = FinalizedPoint(481700849, "5bewLSFWTqaYiLjhkFa8LPK6uPkHUXVs4KLUwa4FmZnt")
+        // First with downloads of the validator list, then with the list already kept, as on most runs.
+        val kept = MemoryStorage()
+        testkit.PartContract.check(testkit.PartFixture({ SolanaPart() }, ::reply, expected, 0, mutations = 10))
+        val raw = object : RawHttp { override fun send(url: String, jsonBody: String?, timeoutSeconds: Long, maxBytes: Long) = HttpReply(200, reply(url, jsonBody)!!) }
+        assertEquals(ResultStatus.VERIFIED, PartHost(raw, { kept }, JvmEd25519Verifier(), pause = {}).run(SolanaPart(), null).result.status)
+        val list = kept.read("rank-map")!!
+        testkit.PartContract.check(testkit.PartFixture({ SolanaPart() }, ::reply, expected, 0, mutations = 150,
+            storage = { MemoryStorage().apply { write("rank-map", list) } }))
+    }
+
+    @Test fun `stored list is reused only for its epoch and only if intact`() {
+        val storage = MemoryStorage(); val store = StoredRankMap(storage)
+        store.save(RankMap(1115, 7, listOf(RankMember(0, "vote", "node", ByteArray(48) { 1 }, 7))))
+        assertEquals(7L, store.load(1115)!!.members.single().stake); assertNull(store.load(1116))
+        storage.write("rank-map", storage.read("rank-map")!!.replace("vote", "evil")); assertNull(store.load(1115))
+    }
+
     @Test fun `certificate published a moment later is fetched once more`() {
         val fixture = FixtureTransport(certificate, pipeRankMap, rpcRankMap)
         val late = com.google.gson.JsonParser.parseString(certificate).asJsonObject.apply { add("finalization", com.google.gson.JsonNull.INSTANCE) }.toString()

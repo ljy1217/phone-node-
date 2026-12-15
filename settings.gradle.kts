@@ -6,3 +6,4 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 rootProject.name = "N2-1-2"
 include("core", "adapters:solana-compatible", "adapters:bitcoin-pow", "adapters:ethereum-sync-committee", "test")
 include("adapters:solana-alpenglow")
+include("adapters:signed-log", "testkit")

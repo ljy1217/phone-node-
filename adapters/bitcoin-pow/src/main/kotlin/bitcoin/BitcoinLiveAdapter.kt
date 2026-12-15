@@ -106,7 +106,9 @@ private data class PlannedPoint(val point: FinalizedPoint, val tipHeights: List<
 class BitcoinLiveAdapter @JvmOverloads constructor(
     private val config: BitcoinLiveConfig,
     private val http: HttpGetTransport = UrlGetTransport,
-    private val pause: (Long) -> Unit = { Thread.sleep(it) }
+    private val pause: (Long) -> Unit = { Thread.sleep(it) },
+    /** The checkpoint header kept from the last verified run; used only if it hashes to the checkpoint. */
+    private val savedAnchor: ByteArray? = null
 ) : ChainAdapter {
     override val adapterId: String = "bitcoin-pow-mainnet-v1"
     private var usedBytes: Long = 0
@@ -121,6 +123,9 @@ class BitcoinLiveAdapter @JvmOverloads constructor(
         private set
 
     fun requestUsage(): Int = requestCount
+    /** Header of the point verified last, to be kept as the next run's anchor. */
+    @Volatile var verifiedHeader: ByteArray? = null
+        private set
 
     @Synchronized override fun latestFinalized(): FinalizedPoint {
         resetRun()
@@ -161,13 +166,15 @@ class BitcoinLiveAdapter @JvmOverloads constructor(
             val primarySource = config.sources[primary]
             // Every agreeing source must place the pinned hash at the checkpoint height.
             val secondary = planned.endpointIndexes.drop(1)
-            planned.endpointIndexes.forEach { i ->
+            // With a saved header this is skipped: the new headers must link back to that exact hash anyway.
+            val kept = savedAnchor?.let { runCatching { BitcoinHeader.fromBytes(it) }.getOrNull() }?.takeIf { it.hash == config.checkpointHash }
+            if (kept == null) planned.endpointIndexes.forEach { i ->
                 require(getBlockHash(config.sources[i], config.checkpointHeight).equals(config.checkpointHash, true)) {
                     if (i == primary) "TRUST_CHECKPOINT_MISMATCH" else "CHECKPOINT_SOURCE_DISAGREEMENT"
                 }
             }
             // One source is enough here: the header must hash to the pinned checkpoint hash.
-            val anchorHeader = getHeaderByHash(primarySource, config.checkpointHash)
+            val anchorHeader = kept ?: getHeaderByHash(primarySource, config.checkpointHash)
             require(anchorHeader.hash.equals(config.checkpointHash, true)) { "TRUST_CHECKPOINT_HEADER_HASH_MISMATCH" }
             BitcoinPowVerifier.checkProofOfWork(anchorHeader)
 
@@ -208,6 +215,7 @@ class BitcoinLiveAdapter @JvmOverloads constructor(
             val allHeaders = listOf(anchorHeader) + forwardHeaders
             require(verifiedHeight == point.height && verifiedHeader.hash.equals(point.blockHash, true)) { "FINALIZED_HASH_MISMATCH" }
             nextCheckpointCandidate = point
+            this.verifiedHeader = verifiedHeader.raw.copyOf()
             val meta = BitcoinEvidenceMeta(
                 anchorHeight = config.checkpointHeight,
                 anchorHash = config.checkpointHash,

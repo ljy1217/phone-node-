@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -53,13 +54,17 @@ class StatusActivity : Activity() {
         val store = MeasurementStore(this)
         if (nodeNumber == null) nodeNumber = DeviceSigner(this).nodeNumber()
         return HomeState.from(HomeState.Input(
-            now = System.currentTimeMillis(), phone = Build.MODEL.orEmpty().ifBlank { "안드로이드" }, version = VERSION,
+            now = System.currentTimeMillis(), phone = phoneName(), version = VERSION,
             ready = RunReadiness.current(this), battery = BatteryReading.read(this), auto = NodePreferences.auto(this),
             selected = NodePreferences.chain(this), enabled = NodePreferences.enabled(this), running = status.running(),
             chains = ChainChoice.entries.associateWith(status::chain), totals = status.totals(), today = store.summaryForToday(),
             capacityMah = capacity, recent = store.latestToday(3), nodeNumber = nodeNumber, keyKind = status.keyKind(), keyProof = status.keyProof()
         ))
     }
+
+    /** The name the owner sees in Android settings, e.g. "Galaxy S24 Ultra". Shown here only, never exported. */
+    private fun phoneName() = runCatching { Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()
+        ?.trim()?.takeIf { it.isNotEmpty() } ?: Build.MODEL.orEmpty().ifBlank { "안드로이드" }
 
     private fun act(action: PondAction) {
         when (action) {
@@ -73,6 +78,7 @@ class StatusActivity : Activity() {
             }
             is PondAction.CheckNow -> toast(if (NodePreferences.auto(this)) ManualCheckGate.request(RunReadiness.current(this)) { NowNodeWork.schedule(this) } else "자동 검증을 먼저 켜 주세요")
             is PondAction.Export -> export()
+            is PondAction.Sample -> trySample()
             is PondAction.BitcoinSources -> editBitcoinSources()
         }
         refresh()
@@ -81,6 +87,17 @@ class StatusActivity : Activity() {
     private fun toggle(chain: ChainChoice) {
         val on = chain !in NodePreferences.enabled(this)
         if (!on && NodePreferences.enabled(this).size == 1) toast("체인은 하나 이상 켜 두어야 합니다") else NodePreferences.setEnabled(this, chain, on)
+    }
+
+    /** Runs the bundled sample part and a few forged copies of it right here, without any network. */
+    private fun trySample() {
+        screen.sample = "확인 중입니다."
+        disk.execute {
+            val text = runCatching { signedlog.SignedLogSample.run(AndroidEd25519Verifier()) }.fold({ r ->
+                if (r.passed) "정상 기록 ${r.verifiedLines}줄 확인, 조작 ${r.attacksRefused}건 모두 거부" else "이상: 정상 ${r.verifiedLines}줄, 조작 ${r.attacksTried}건 중 ${r.attacksRefused}건 거부"
+            }, { "실행하지 못했습니다." })
+            main.post { if (!isDestroyed) screen.sample = text }
+        }
     }
 
     private fun export() {
@@ -113,7 +130,7 @@ class StatusActivity : Activity() {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     companion object {
-        const val VERSION = "폰드 1"
+        const val VERSION = "폰드 2"
         private const val REFRESH_MILLIS = 2_000L
     }
 }

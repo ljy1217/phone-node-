@@ -22,13 +22,16 @@ data class TrustSnapshot(val epoch: Long, val members: List<TrustMember>, val ch
     fun canonicalHash(): String = sha256(members.sortedBy { it.subject }.joinToString("\n") { "${it.subject}|${it.authorityKeyHex.lowercase()}|${it.stakeUnits}" } + "|$epoch|${checkpoint?.height}|${checkpoint?.blockHash}|${chainIdentifier.orEmpty()}")
 }
 interface FinalityEvidence {
+    /** New evidence families live in their own part and override these two; core stays unchanged. */
+    val sourceSetHash: String get() = ""
+    val domain: String get() = ""
     data class StakeVotes(val checkpoint: FinalizedPoint, val votes: List<SignedVote>, val rpcSetHash: String, val trustSetHash: String,
                           val canonicalHashes: Map<Long,String> = emptyMap(), val chainIdentifier:String="", val trustEpoch:Long=0,
                           val adapterName:String="stake-votes") : FinalityEvidence
     data class CommitteeSignatures(val checkpoint: FinalizedPoint, val signatures: List<ProofSignature>, val committeeHash: String,
-                                   val rpcSetHash:String,val chainIdentifier:String) : FinalityEvidence
+                                   val rpcSetHash:String,val chainIdentifier:String) : FinalityEvidence { override val sourceSetHash get()=rpcSetHash; override val domain get()=chainIdentifier }
     data class WorkHeaders(val checkpoint: FinalizedPoint, val headers: List<ByteArray>, val workTarget: String,
-                           val rpcSetHash:String,val chainIdentifier:String) : FinalityEvidence
+                           val rpcSetHash:String,val chainIdentifier:String) : FinalityEvidence { override val sourceSetHash get()=rpcSetHash; override val domain get()=chainIdentifier }
 }
 data class ProofSignature(val algorithm: String, val publicKey: ByteArray, val message: ByteArray, val signature: ByteArray)
 data class SignedVote(val subject: String, val authorityKeyHex: String, val votedSlot: Long, val votedBlockHash: String,
@@ -53,6 +56,9 @@ interface AttestationRecord {
     val stakeNumerator: Long; val stakeDenominator: Long; val rpcListHash: String; val status: ResultStatus
     val recordFormatVersion:Int; val chainIdentifier:String; val adapterName:String; val trustEpoch:Long; val trustSnapshotHash:String
     val blockHashSource:String
+    /** Format 2: which part produced the record. Empty in format 1 records. */
+    val partKind:String get()=""
+    val partVersion:Int get()=0
     fun canonicalBytes(): ByteArray
 }
 private data class EngineAttestationRecord(
@@ -60,12 +66,14 @@ private data class EngineAttestationRecord(
     override val stakeNumerator: Long, override val stakeDenominator: Long, override val rpcListHash: String,
     override val status: ResultStatus, override val recordFormatVersion:Int=1, override val chainIdentifier:String="",
     override val adapterName:String="", override val trustEpoch:Long=0, override val trustSnapshotHash:String="",
-    override val blockHashSource:String="RPC 출처 값"
+    override val blockHashSource:String="RPC 출처 값", override val partKind:String="", override val partVersion:Int=0
 ) : AttestationRecord {
-    override fun canonicalBytes() = listOf(slot.toString(), blockHash, voteSignaturesHash,
+    override fun canonicalBytes() = (listOf(slot.toString(), blockHash, voteSignaturesHash,
         "$stakeNumerator/$stakeDenominator", rpcListHash, status.name.lowercase(),recordFormatVersion.toString(),chainIdentifier,
-        adapterName,trustEpoch.toString(),trustSnapshotHash,blockHashSource).joinToString("\n").toByteArray(Charsets.UTF_8)
+        adapterName,trustEpoch.toString(),trustSnapshotHash,blockHashSource)+if(recordFormatVersion>=2) listOf(partKind,partVersion.toString()) else emptyList()).joinToString("\n").toByteArray(Charsets.UTF_8)
 }
+/** True only for records created by the engine below; a part cannot hand in one of its own. */
+fun AttestationRecord.isFromEngine(): Boolean = this is EngineAttestationRecord
 fun interface SignatureVerifier { fun verify(algorithm: String, publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean }
 class JvmEd25519Verifier : SignatureVerifier {
     override fun verify(algorithm: String, publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
@@ -78,7 +86,7 @@ class JvmEd25519Verifier : SignatureVerifier {
     }
 }
 class VerificationEngine(private val signatures: SignatureVerifier, private val maxBytes: Long = 20L * 1024 * 1024,
-                         private val evidenceVerifiers: List<EvidenceVerifier> = emptyList()) {
+                         private val evidenceVerifiers: List<EvidenceVerifier> = emptyList(), private val part: PartInfo? = null) {
     fun verify(adapter: ChainAdapter, trust: TrustSnapshot): VerificationResult {
       return try {
         val epoch = adapter.currentEpoch()
@@ -99,9 +107,9 @@ class VerificationEngine(private val signatures: SignatureVerifier, private val 
     private fun verifyExtension(e: FinalityEvidence, trust: TrustSnapshot): VerificationResult {
         val matches=evidenceVerifiers.filter { it.supports(e) }
         if(matches.size!=1) return VerificationResult(ResultStatus.UNVERIFIED,listOf(if(matches.isEmpty()) "NO_EVIDENCE_VERIFIER" else "AMBIGUOUS_EVIDENCE_VERIFIER"),null)
-        val extensionRpcHash=when(e){is FinalityEvidence.CommitteeSignatures->e.rpcSetHash;is FinalityEvidence.WorkHeaders->e.rpcSetHash;else->""}
+        val extensionRpcHash=e.sourceSetHash
         if(extensionRpcHash.isBlank()) return VerificationResult(ResultStatus.UNVERIFIED,listOf("RPC_LIST_HASH_REQUIRED"),null)
-        val extensionChain=when(e){is FinalityEvidence.CommitteeSignatures->e.chainIdentifier;is FinalityEvidence.WorkHeaders->e.chainIdentifier;else->""}
+        val extensionChain=e.domain
         if(trust.chainIdentifier.isNullOrBlank() || extensionChain!=trust.chainIdentifier) return VerificationResult(ResultStatus.MISMATCH,listOf("CHAIN_IDENTIFIER_MISMATCH"),null)
         val a=matches.single().assess(e,trust,signatures);val reasons=a.reasons.toMutableList()
         if(a.totalWeight<=0 || a.acceptedWeight<0 || a.requiredNumerator<=0 || a.requiredDenominator<=0) reasons += "INVALID_WEIGHT_ASSESSMENT"
@@ -109,7 +117,8 @@ class VerificationEngine(private val signatures: SignatureVerifier, private val 
         val status=if(reasons.isEmpty()) ResultStatus.VERIFIED else ResultStatus.MISMATCH
         val rpcHash=extensionRpcHash
         val record=if(status==ResultStatus.VERIFIED) EngineAttestationRecord(a.checkpoint.height,a.checkpoint.blockHash,a.evidenceDigest,a.acceptedWeight,a.totalWeight,
-            rpcHash,status,chainIdentifier=extensionChain,adapterName="extension",trustEpoch=trust.epoch,trustSnapshotHash=trust.canonicalHash()) else null
+            rpcHash,status,recordFormatVersion=if(part==null)1 else 2,chainIdentifier=extensionChain,adapterName=part?.id?:"extension",trustEpoch=trust.epoch,
+            trustSnapshotHash=trust.canonicalHash(),blockHashSource=if(part==null)"RPC 출처 값" else "verified-by-part",partKind=part?.kind?.name?.lowercase().orEmpty(),partVersion=part?.version?:0) else null
         return VerificationResult(status,reasons,record)
     }
 

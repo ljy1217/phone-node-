@@ -286,10 +286,10 @@ data class EthereumLiveResult(val result: VerificationResult, val nextState: Eth
 
 object EthereumLive {
     fun check(config: EthereumLiveConfig, state: EthereumLightState, signatures: SignatureVerifier,
-              adapter: EthereumLiveAdapter = EthereumLiveAdapter(config, state)): EthereumLiveResult {
+              adapter: EthereumLiveAdapter = EthereumLiveAdapter(config, state), part: PartInfo? = null): EthereumLiveResult {
         val result = try {
             val trust = adapter.prepareTrust()
-            VerificationEngine(signatures, maxBytes = config.dataLimitBytes, evidenceVerifiers = listOf(adapter.evidenceVerifier)).verify(adapter, trust)
+            VerificationEngine(signatures, maxBytes = config.dataLimitBytes, evidenceVerifiers = listOf(adapter.evidenceVerifier), part = part).verify(adapter, trust)
         } catch (e: EvidenceMismatchException) { VerificationResult(ResultStatus.MISMATCH, listOf(e.reason), null) }
         catch (e: Exception) { VerificationResult(ResultStatus.UNVERIFIED, listOf(e.message ?: e.javaClass.simpleName), null) }
         val next = if (result.status == ResultStatus.VERIFIED) adapter.nextState() else null

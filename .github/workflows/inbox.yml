@@ -31,7 +31,7 @@ jobs:
           mkdir -p /tmp/x && cd /tmp/x && unzip -q "$ZIP"
           top=$(find . -mindepth 1 -maxdepth 1 -type d | head -1); [ -z "$top" ] && top=.
           cd "$top"; : > /tmp/applied.txt
-          for d in core android attestation tools test adapters/* test-vectors/* docs/adapters; do
+          for d in core android attestation tools test testkit adapters/* test-vectors/* docs/adapters; do
             if [ -d "$d" ]; then mkdir -p "$GITHUB_WORKSPACE/main/$d"; rsync -a --delete "$d/" "$GITHUB_WORKSPACE/main/$d/"; echo "$d" >> /tmp/applied.txt; fi
           done
           for f in docs/*.md *.md settings.gradle.kts; do [ -f "$f" ] && mkdir -p "$GITHUB_WORKSPACE/main/docs/reports" && cp "$f" "$GITHUB_WORKSPACE/main/docs/reports/$(basename "$f")" && echo "report:$f" >> /tmp/applied.txt; done

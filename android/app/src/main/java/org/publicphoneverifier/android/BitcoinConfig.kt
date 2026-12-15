@@ -40,10 +40,6 @@ internal object NodePreferences {
     fun auto(context: Context) = prefs(context).getBoolean("auto", true)
     fun setAuto(context: Context, on: Boolean) = prefs(context).edit().putBoolean("auto", on).apply()
 
-    /** Headers asked for per run; halved after hitting a limit so a long gap is still crossed step by step. */
-    fun bitcoinSpan(context: Context) = prefs(context).getInt("btcSpan", 2016).coerceIn(16, 2016)
-    fun setBitcoinSpan(context: Context, span: Int) = prefs(context).edit().putInt("btcSpan", span.coerceIn(16, 2016)).apply()
-
     fun bitcoin(context: Context): BitcoinSettings {
         val p = prefs(context)
         val sourceOne = p.getString("source1", BitcoinDefaults.SOURCE_ONE)!!
