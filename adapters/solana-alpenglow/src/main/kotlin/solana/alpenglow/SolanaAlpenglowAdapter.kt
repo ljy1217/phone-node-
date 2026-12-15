@@ -185,12 +185,12 @@ class PipeCertificateProvider(private val includeSignerList: Boolean = true) : C
 
     override fun fetch(source: String, slot: Long, get: (String) -> String): AlpenglowCertificate {
         val root = JsonParser.parseString(get(join(source, if (includeSignerList) "$slot.json?signers=1" else "$slot.json"))).asJsonObject
-        val block = root.getAsJsonObject("block") ?: throw IllegalArgumentException("PIPE_BLOCK_MISSING")
-        val final = root.getAsJsonObject("finalization") ?: throw IllegalArgumentException("PIPE_FINALIZATION_MISSING")
+        val block = root.objectOrNull("block") ?: throw IllegalArgumentException("PIPE_BLOCK_MISSING")
+        val final = root.objectOrNull("finalization") ?: throw IllegalArgumentException("PIPE_FINALIZATION_MISSING")
         val footerSlot = final.longOrNull("carried_by") ?: root.longOrNull("slot") ?: slot
         val aggregates = parseAggregates(final.get("aggregates"))
         // Some feeds attach the slow-path notarization aggregate beside finalization.
-        val notar = root.getAsJsonObject("notarization")
+        val notar = root.objectOrNull("notarization")
         if (notar != null) {
             val notarAggregates = parseAggregates(notar.get("aggregates"))
             aggregates += notarAggregates
@@ -582,10 +582,13 @@ class SolanaAlpenglowEvidenceVerifier(
             val pointKey = BLS12_381Serialization.decompressG1(bytes, curve)
             require(checked || inSubgroup(pointKey)) { "BLS_PUBLIC_KEY_NOT_IN_SUBGROUP" }
             pointKey
-        }.toTypedArray()
+        }
+        // Every key is already checked, so add them up once instead of letting the library recheck each one.
+        val signersKey = pks.reduce { a, b -> a.add(b) }.normalize()
+        require(!signersKey.isInfinity) { "BLS_AGGREGATE_KEY_INVALID" }
         require(signature.size == 96) { "BLS_SIGNATURE_LENGTH_INVALID" }
         val aggregate = BLS12_381Serialization.decompressG2(signature)
-        require(BLS12_381ProofOfPossession.fastAggregateVerify(pks, payload, aggregate)) { "BLS_AGGREGATE_SIGNATURE_INVALID" }
+        require(BLS12_381ProofOfPossession.fastAggregateVerify(arrayOf(signersKey), payload, aggregate)) { "BLS_AGGREGATE_SIGNATURE_INVALID" }
         // Repeated public keys are deliberately counted once. For BLS verification each set bitmap rank
         // remains in pks (matching the aggregate), but a shared key gets only its first rank's stake.
         val signerRanks = signatures.mapNotNull { signature ->
@@ -696,6 +699,7 @@ private fun base58Decode(value: String): ByteArray {
 }
 private fun ByteArray.hex() = encodeHex(this)
 
+private fun JsonObject.objectOrNull(name: String): JsonObject? = get(name)?.takeIf { it.isJsonObject }?.asJsonObject
 private fun JsonObject.string(name: String): String = get(name)?.takeUnless { it.isJsonNull }?.asString ?: error("JSON_FIELD_MISSING:$name")
 private fun JsonObject.stringOrNull(name: String): String? = get(name)?.takeUnless { it.isJsonNull }?.asString
 private fun JsonObject.long(name: String): Long = get(name)?.takeUnless { it.isJsonNull }?.asLong ?: error("JSON_FIELD_MISSING:$name")

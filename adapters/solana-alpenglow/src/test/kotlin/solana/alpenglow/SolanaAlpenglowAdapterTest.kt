@@ -158,6 +158,20 @@ class SolanaAlpenglowAdapterTest {
         assertEquals(ResultStatus.VERIFIED, r.result.status, r.result.reasons.toString())
     }
 
+    @Test fun `certificate published a moment later is fetched once more`() {
+        val fixture = FixtureTransport(certificate, pipeRankMap, rpcRankMap)
+        val late = com.google.gson.JsonParser.parseString(certificate).asJsonObject.apply { add("finalization", com.google.gson.JsonNull.INSTANCE) }.toString()
+        var reads = 0
+        val http = object : RpcJsonTransport by fixture {
+            override fun get(url: String, timeoutSeconds: Long, maxBytes: Long) =
+                if (url.contains("/478807913.json") && reads++ == 0) RpcResponse(200, late.toByteArray()) else fixture.get(url, timeoutSeconds, maxBytes)
+        }
+        val cache = object : RankMapCache { var m: RankMap? = null; override fun load(epoch: Long) = m; override fun save(map: RankMap) { m = map } }
+        val r = SolanaLive.check(http, cache, 0, SignatureVerifier { _, _, _, _ -> false }, {})
+        assertEquals(ResultStatus.VERIFIED, r.result.status, r.result.reasons.toString())
+        assertEquals(2, reads)
+    }
+
     @Test fun `damaged saved rank map is replaced by a fresh cross check`() {
         val cache = object : RankMapCache {
             var saved = RankMap(1108, 5, listOf(RankMember(0, "v", "n", ByteArray(48), 4)))

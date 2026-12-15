@@ -14,7 +14,16 @@ object SolanaLive {
     data class Outcome(val result: VerificationResult, val bytes: Long)
 
     /** lastHeight is the newest slot already verified on this phone; older answers are refused. */
-    fun check(http: HttpGetTransport, cache: RankMapCache?, lastHeight: Long, signatures: SignatureVerifier): Outcome {
+    fun check(http: HttpGetTransport, cache: RankMapCache?, lastHeight: Long, signatures: SignatureVerifier,
+              pause: (Long) -> Unit = { Thread.sleep(it) }): Outcome {
+        val first = once(http, cache, lastHeight, signatures)
+        // The newest block is sometimes listed a moment before its certificate is published.
+        if (first.result.reasons.none { it.contains("PIPE_FINALIZATION_MISSING") }) return first
+        pause(2_000)
+        return once(http, cache, lastHeight, signatures).let { it.copy(bytes = it.bytes + first.bytes) }
+    }
+
+    private fun once(http: HttpGetTransport, cache: RankMapCache?, lastHeight: Long, signatures: SignatureVerifier): Outcome {
         val adapter = SolanaAlpenglowAdapter(CONFIG, http, listOf(PipeCertificateProvider(includeSignerList = false)), rankMapCache = cache)
         val result = try {
             val trust = adapter.refreshTrust(TrustSnapshot(0, emptyList(), chainIdentifier = SolanaAlpenglowAdapter.SOLANA_CHAIN_ID))
