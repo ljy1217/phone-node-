@@ -42,5 +42,7 @@ kotlin { jvmToolchain(17) }
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     systemProperty("attestation.testResources", file("src/test/resources").absolutePath)
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+    systemProperty("robolectric.dependency.repo.id", "google-mirror")
     systemProperty("pond.shots", layout.buildDirectory.dir("shots").get().asFile.absolutePath)
 }

@@ -1,5 +1,7 @@
 package solana
 
+// 현재 사용 불가: Alpenglow 이전 방식. 지금 솔라나는 adapters/solana-alpenglow를 쓴다.
+
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
