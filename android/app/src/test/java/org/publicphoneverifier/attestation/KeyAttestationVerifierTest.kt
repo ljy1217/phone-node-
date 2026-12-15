@@ -86,7 +86,7 @@ class KeyAttestationVerifierTest {
         val now = System.currentTimeMillis()
         val subject = X500Principal("CN=software-test")
         val builder = JcaX509v3CertificateBuilder(subject, BigInteger.valueOf(7), Date(now - 60_000), Date(now + 60_000), subject, key.public)
-        builder.addExtension(KeyAttestationVerifier.KEY_ATTESTATION_OID, false, description)
+        builder.addExtension(org.bouncycastle.asn1.ASN1ObjectIdentifier(KeyAttestationVerifier.KEY_ATTESTATION_OID), false, description)
         val signer = JcaContentSignerBuilder("SHA256withECDSA").setProvider(provider).build(key.private)
         val certificate = JcaX509CertificateConverter().setProvider(provider).getCertificate(builder.build(signer))
 
