@@ -127,7 +127,8 @@ class KeyAttestationVerifier(
         require(appId.size() == 2) { "ATTESTATION_APP_ID_INVALID" }
         val packages = ASN1Set.getInstance(appId.getObjectAt(0))
         val signatures = ASN1Set.getInstance(appId.getObjectAt(1)).map {
-            sha256Hex(ASN1OctetString.getInstance(it).octets)
+            // Android already stores the SHA-256 digest of each signing certificate here.
+            ASN1OctetString.getInstance(it).octets.joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
         }.toSet()
         return packages.map { packageInfo ->
             val fields = ASN1Sequence.getInstance(packageInfo)
