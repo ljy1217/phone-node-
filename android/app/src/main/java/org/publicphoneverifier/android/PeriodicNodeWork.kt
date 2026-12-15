@@ -11,7 +11,7 @@ import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 
 internal object PeriodicNodeWork {
-    private const val NAME = "public-node-check-v1"
+    private const val NAME = "pond-periodic-check-v1"
     fun schedule(context: Context) {
         val constraints = Constraints.Builder().setRequiresCharging(true)
             .setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build()
@@ -23,11 +23,12 @@ internal object PeriodicNodeWork {
 }
 
 internal object NowNodeWork {
-    private const val NAME = "bitcoin-one-time-check-v1"
+    private const val NAME = "pond-one-time-check-v1"
     fun schedule(context: Context) {
         val constraints = Constraints.Builder().setRequiresCharging(true)
             .setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build()
         val request = OneTimeWorkRequestBuilder<NodeWorker>().setConstraints(constraints).build()
         WorkManager.getInstance(context).enqueueUniqueWork(NAME, ExistingWorkPolicy.KEEP, request)
     }
+    fun cancel(context: Context) { WorkManager.getInstance(context).cancelUniqueWork(NAME) }
 }

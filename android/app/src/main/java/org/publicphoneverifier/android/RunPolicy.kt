@@ -7,7 +7,10 @@ internal object RunPolicy {
     const val MAX_TEMP_C = 40
 
     fun mayRun(charging: Boolean, unmetered: Boolean, batteryLow: Boolean) = charging && unmetered && !batteryLow
-    fun mustStop(temperatureTenthsC: Int, charging: Boolean) = temperatureTenthsC >= MAX_TEMP_C * 10 || !charging
+    fun mustStop(temperatureTenthsC: Int, charging: Boolean) = mustStop(temperatureTenthsC as Int?, charging as Boolean?)
+    /** Missing safety readings fail closed so an unknown battery state never looks safe. */
+    fun mustStop(temperatureTenthsC: Int?, charging: Boolean?) =
+        temperatureTenthsC == null || charging != true || temperatureTenthsC >= MAX_TEMP_C * 10
     fun timeLimitReached(startElapsedMs: Long, nowElapsedMs: Long) = nowElapsedMs - startElapsedMs >= MAX_RUN_MS
 }
 

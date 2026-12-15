@@ -28,6 +28,13 @@ class AndroidModuleTest {
         assertTrue(RunPolicy.timeLimitReached(1_000, 301_000))
     }
 
+    @Test fun missingSafetyReadingsFailClosed() {
+        assertTrue(RunPolicy.mustStop(null, true))
+        assertTrue(RunPolicy.mustStop(250, null))
+        assertFalse(RunPolicy.mustStop(399, true))
+        assertTrue(RunPolicy.mustStop(400, true))
+    }
+
     @Test fun storedSlotsMustStrictlyAdvanceAndRejectDuplicates() {
         SlotGuard.requireAdvance(null, 10)
         SlotGuard.requireAdvance(10, 11)
@@ -56,11 +63,11 @@ class AndroidModuleTest {
         assertArrayEquals(arrayOf(AttestationRecord::class.java), methods.single().parameterTypes)
     }
 
-    @Test fun bitcoinIsTheDefaultAndChainChoicePersists() {
+    @Test fun solanaIsShownFirstAsInTheApprovedScreenAndChainChoicePersists() {
         val context: Context = RuntimeEnvironment.getApplication()
-        assertEquals(ChainChoice.BITCOIN, NodePreferences.chain(context))
-        NodePreferences.saveChain(context, ChainChoice.SOLANA_COMPAT)
-        assertEquals(ChainChoice.SOLANA_COMPAT, NodePreferences.chain(context))
+        assertEquals(ChainChoice.SOLANA, NodePreferences.chain(context))
+        NodePreferences.saveChain(context, ChainChoice.ETHEREUM)
+        assertEquals(ChainChoice.ETHEREUM, NodePreferences.chain(context))
         NodePreferences.saveChain(context, ChainChoice.BITCOIN)
         assertEquals(ChainChoice.BITCOIN, NodePreferences.chain(context))
     }

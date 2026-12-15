@@ -1,6 +1,7 @@
 package org.publicphoneverifier.android
 
 import android.os.Build
+import android.content.Context
 import core.AttestationRecord
 import core.ResultStatus
 import java.security.KeyPairGenerator
@@ -11,11 +12,20 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.KeyInfo as AndroidKeyInfo
 import java.security.KeyFactory
+import org.publicphoneverifier.attestation.KeyAttestationVerifier
 
 /** The only signing entry point accepts the core's read-only attestation interface. */
-internal class DeviceSigner {
-    data class KeyInfo(val alias: String, val hardware: String)
-    private val alias = "n2.device-attestation.ecdsa-p256.v1"
+internal class DeviceSigner(private val context: Context) {
+    data class KeyInfo(
+        val alias: String,
+        val hardware: String,
+        val challenge: ByteArray,
+        val certificateChain: List<ByteArray>,
+        val nodePublicKeySha256: String,
+        val appIdentity: AppSigningIdentity
+    )
+    private val alias = "n2.device-attestation.ecdsa-p256.v2"
+    private val legacyAlias = "n2.device-attestation.ecdsa-p256.v1"
 
     @Synchronized fun signRecord(record: AttestationRecord): ByteArray {
         require(record.status == ResultStatus.VERIFIED) { "ONLY_VERIFIED_RECORDS_MAY_BE_SIGNED" }
@@ -33,7 +43,13 @@ internal class DeviceSigner {
 
     fun keyInfo(): KeyInfo {
         ensureKey()
-        return KeyInfo(alias, hardwareKind())
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val chain = ks.getCertificateChain(alias)?.map { it.encoded.copyOf() } ?: error("ATTESTATION_CERTIFICATE_CHAIN_MISSING")
+        require(chain.isNotEmpty()) { "ATTESTATION_CERTIFICATE_CHAIN_EMPTY" }
+        val leaf = ks.getCertificate(alias) ?: error("KEYSTORE_CERTIFICATE_MISSING")
+        val identity = AppSigningIdentityProvider.current(context)
+        return KeyInfo(alias, hardwareKind(), identity.challenge, chain,
+            KeyAttestationVerifier.sha256Hex(leaf.publicKey.encoded), identity)
     }
 
     private fun hardwareKind(): String {
@@ -52,22 +68,40 @@ internal class DeviceSigner {
     @Synchronized private fun ensureKey() {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (ks.containsAlias(alias)) return
-        try { generate(true) } catch (_: Exception) { generate(false) }
+        val identity = AppSigningIdentityProvider.current(context)
+        if (Build.VERSION.SDK_INT >= 28) {
+            try { generate(true, identity.challenge) }
+            catch (_: Exception) {
+                val retryStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                if (retryStore.containsAlias(alias)) retryStore.deleteEntry(alias)
+                generate(false, identity.challenge)
+            }
+        } else {
+            generate(false, identity.challenge)
+        }
         hardwareKind() // refuse software-only keys
     }
 
-    private fun generate(strongBox: Boolean) {
+    private fun generate(strongBox: Boolean, challenge: ByteArray) {
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
+            .setAttestationChallenge(challenge)
             .apply { if (strongBox && Build.VERSION.SDK_INT >= 28) setIsStrongBoxBacked(true) }
             .build()
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply { initialize(spec); generateKeyPair() }
     }
 
+    /** Short public node number shown on screen: the first six hex digits of the public key hash. */
+    fun nodeNumber(): String? = runCatching {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        ks.getCertificate(alias)?.let { "#" + KeyAttestationVerifier.sha256Hex(it.publicKey.encoded).take(6).uppercase() }
+    }.getOrNull()
+
     fun verifyPersisted(canonical: ByteArray, signature: ByteArray): Boolean = runCatching {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val cert = ks.getCertificate(alias) ?: return false
-        Signature.getInstance("SHA256withECDSA").run { initVerify(cert); update(canonical); verify(signature) }
+        listOf(alias, legacyAlias).mapNotNull { ks.getCertificate(it) }.any { cert ->
+            Signature.getInstance("SHA256withECDSA").run { initVerify(cert); update(canonical); verify(signature) }
+        }
     }.getOrDefault(false)
 }

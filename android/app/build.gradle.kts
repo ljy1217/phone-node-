@@ -10,8 +10,8 @@ android {
         applicationId = "org.publicphoneverifier.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = 10
+        versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -20,14 +20,20 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":solana-compatible"))
-    if (rootProject.findProject(":bitcoin-pow") != null) implementation(project(":bitcoin-pow"))
+    implementation(project(":bitcoin-pow"))
+    implementation(project(":ethereum-sync-committee"))
+    implementation(project(":solana-alpenglow"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
-    implementation("com.google.code.gson:gson:2.11.0")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.85")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.85")
 }
 
 kotlin { jvmToolchain(17) }
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("attestation.testResources", file("src/test/resources").absolutePath)
+    systemProperty("pond.shots", layout.buildDirectory.dir("shots").get().asFile.absolutePath)
+}

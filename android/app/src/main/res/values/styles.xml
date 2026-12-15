@@ -1,0 +1,9 @@
+<resources>
+    <style name="Pond" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FCFAFF</item>
+        <item name="android:colorAccent">#7B2FE0</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#FCFAFF</item>
+    </style>
+    <color name="icon_back">#FFFFFF</color>
+</resources>

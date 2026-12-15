@@ -6,28 +6,42 @@ import core.AttestationRecord
 import core.ResultStatus
 import org.json.JSONObject
 
-internal enum class ChainChoice(val label: String) { BITCOIN("비트코인"), SOLANA_COMPAT("솔라나 호환") }
+internal enum class ChainChoice(val label: String, val title: String, val recordFile: String) {
+    SOLANA("솔라나", "SOLANA", "attestation-solana-v1.json"),
+    BITCOIN("비트코인", "BITCOIN", "attestation-v1.json"),
+    ETHEREUM("이더리움", "ETHEREUM", "attestation-ethereum-v1.json");
+    fun next() = entries[(ordinal + 1) % entries.size]
+}
 
 internal data class BitcoinSettings(val sources: List<String>, val checkpoint: CheckpointStore.Checkpoint)
 
 internal object BitcoinDefaults {
-    const val SOURCE_ONE = "https://mempool.space/api"
-    const val SOURCE_TWO = "https://blockstream.info/api"
-    const val CHECKPOINT_HEIGHT = 978000L
-    const val CHECKPOINT_HASH = "000000000000000000009b1a0ad2061875defef57afe452ed9cc2582fef62918"
-    const val CHECKPOINT_SOURCE = "El Salvador National Bitcoin Office 블록 페이지와 SoChain 블록 페이지에서 해시를 대조, 조회 2026-12-07 UTC"
+    const val SOURCE_ONE = "https://blockstream.info/api"
+    const val SOURCE_TWO = "https://mempool.space/api"
+    const val CHECKPOINT_HEIGHT = 980235L
+    const val CHECKPOINT_HASH = "000000000000000000009ddf759708b0f22b5b6619590702f2ef2dc229310920"
+    const val CHECKPOINT_SOURCE = "blockstream.info와 mempool.space가 같은 해시를 돌려주고 작업증명 연결까지 확인, 2026-12-15"
 }
 
 internal object NodePreferences {
     private const val NAME = "n2_android_chain_v2"
 
     fun chain(context: Context): ChainChoice = runCatching {
-        ChainChoice.valueOf(prefs(context).getString("chain", ChainChoice.BITCOIN.name)!!)
-    }.getOrDefault(ChainChoice.BITCOIN)
+        ChainChoice.valueOf(prefs(context).getString("chain", ChainChoice.SOLANA.name)!!)
+    }.getOrDefault(ChainChoice.SOLANA)
 
     fun saveChain(context: Context, choice: ChainChoice) {
         prefs(context).edit().putString("chain", choice.name).apply()
     }
+
+    fun enabled(context: Context): List<ChainChoice> = ChainChoice.entries.filter { prefs(context).getBoolean("on-${it.name}", true) }
+    fun setEnabled(context: Context, chain: ChainChoice, on: Boolean) = prefs(context).edit().putBoolean("on-${chain.name}", on).apply()
+    fun auto(context: Context) = prefs(context).getBoolean("auto", true)
+    fun setAuto(context: Context, on: Boolean) = prefs(context).edit().putBoolean("auto", on).apply()
+
+    /** Headers asked for per run; halved after hitting a limit so a long gap is still crossed step by step. */
+    fun bitcoinSpan(context: Context) = prefs(context).getInt("btcSpan", 2016).coerceIn(16, 2016)
+    fun setBitcoinSpan(context: Context, span: Int) = prefs(context).edit().putInt("btcSpan", span.coerceIn(16, 2016)).apply()
 
     fun bitcoin(context: Context): BitcoinSettings {
         val p = prefs(context)
@@ -129,33 +143,5 @@ internal object ManualCheckGate {
         if (!readiness.ready) return WAIT_MESSAGE
         schedule()
         return "확인 작업을 예약했습니다"
-    }
-}
-
-/** Reflection keeps N2-2 buildable before the separately developed adapter is merged. */
-internal object BitcoinAdapterBridge {
-    fun verify(settings: BitcoinSettings): core.VerificationResult {
-        try {
-            val configClass = Class.forName("bitcoin.BitcoinLiveConfig")
-            val adapterClass = Class.forName("bitcoin.BitcoinLiveAdapter")
-            val verifierClass = Class.forName("bitcoin.BitcoinWorkHeadersEvidenceVerifier")
-            val transportClass = Class.forName("bitcoin.HttpGetTransport")
-            val defaultTransportClass = Class.forName("bitcoin.UrlGetTransport")
-            val transport = defaultTransportClass.getField("INSTANCE").get(null)
-            val checkpoint = settings.checkpoint
-            val config = configClass.getConstructor(List::class.java, java.lang.Long.TYPE, String::class.java,
-                Integer.TYPE, Integer.TYPE, java.lang.Long.TYPE, java.lang.Long.TYPE)
-                .newInstance(settings.sources, checkpoint.height, checkpoint.hash, 6, 2016, 2_000_000L, 10L)
-            val adapter = adapterClass.getConstructor(configClass, transportClass).newInstance(config, transport) as core.ChainAdapter
-            val verifier = verifierClass.getDeclaredConstructor().newInstance() as core.EvidenceVerifier
-            val trust = core.TrustSnapshot(epoch = 0, members = emptyList(), checkpoint = core.FinalizedPoint(checkpoint.height, checkpoint.hash), chainIdentifier = "bitcoin-mainnet")
-            return core.VerificationEngine(AndroidEd25519Verifier(), maxBytes = 2_000_000L,
-                evidenceVerifiers = listOf(verifier)).verify(adapter, trust)
-        } catch (_: ClassNotFoundException) {
-            return core.VerificationResult(core.ResultStatus.UNVERIFIED, listOf("BITCOIN_ADAPTER_NOT_MERGED"), null)
-        } catch (t: Throwable) {
-            return core.VerificationResult(core.ResultStatus.ERROR,
-                listOf("BITCOIN_ADAPTER_INTERFACE_MISMATCH:${t.javaClass.simpleName}:${t.message ?: "unknown"}"), null)
-        }
     }
 }

@@ -12,7 +12,8 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions: { contents: write }
     env:
       N2_BASE_DIR: ${{ github.workspace }}
     steps:
@@ -22,9 +23,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests and debug APK
+      - name: Unit tests, debug APK and unsigned release APK
         working-directory: android
-        run: ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug
+        run: ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug assembleRelease
       - name: Test summary
         if: always()
         run: |
@@ -34,13 +35,17 @@ jobs:
           for p in glob.glob('android/**/test-results/**/*.xml', recursive=True):
               r=ET.parse(p).getroot(); t+=int(r.get('tests',0)); f+=int(r.get('failures',0)); e+=int(r.get('errors',0))
               for c in r.iter('testcase'):
-                  if c.find('failure') is not None or c.find('error') is not None: print('FAILED:', c.get('classname'), c.get('name'))
+                  x=c.find('failure') if c.find('failure') is not None else c.find('error')
+                  if x is not None: print('FAILED:', c.get('classname'), c.get('name'), (x.get('message') or x.text or '')[:260].replace(chr(10),' '))
           print(f'ANDROID TOTAL tests={t} failures={f} errors={e}')
           PY
-          ls -la android/app/build/outputs/apk/debug/ 2>/dev/null || echo "NO APK"
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
-          retention-days: 7
+      # The unsigned APK and test screenshots go to a branch; signing happens outside the repository.
+      - name: Publish build output
+        if: always()
+        run: |
+          mkdir -p /tmp/out && cp android/app/build/shots/*.png /tmp/out/ 2>/dev/null || true
+          cp android/app/build/outputs/apk/release/*.apk /tmp/out/ 2>/dev/null || true
+          echo "$GITHUB_SHA" > /tmp/out/COMMIT.txt
+          git checkout -q --orphan out-new && git rm -rqf . && git clean -fdxq && cp /tmp/out/* .
+          git config user.name "inbox-bot"; git config user.email "inbox-bot@users.noreply.github.com"
+          git add -A && git commit -qm "build output" && git push -qf origin HEAD:build-output
