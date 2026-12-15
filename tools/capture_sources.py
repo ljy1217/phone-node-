@@ -48,7 +48,12 @@ if d:
             get(f"sol-{n}-rankmap.json", u, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getVatActiveSetRankMap", "params": [s, {}]}))
             get(f"sol-{n}-footer.json", u, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getAgBlockFooterCert", "params": [s]}))
     except Exception as x: log.append(f"SOLANA {x!r}")
-for n, u in {"mempool": "https://mempool.space/api", "blockstream": "https://blockstream.info/api"}.items():
+for n, u in {"mempool": "https://mempool.space/api", "blockstream": "https://blockstream.info/api",
+             "emzy": "https://mempool.emzy.de/api", "ninja": "https://mempool.ninja/api", "bisq": "https://mempool.bisq.services/api",
+             "bitaroo": "https://mempool.bitaroo.net/api", "bisq2": "https://mempool.bisq2.info/api", "sgn": "https://mempool.sgn.space/api"}.items():
     t = get(f"btc-{n}-tip.txt", u + "/blocks/tip/height")
-    if t: get(f"btc-{n}-blocks.json", f"{u}/blocks/{int(t) - 10}")
+    if t and t.strip().isdigit():
+        h = get(f"btc-{n}-hash.txt", f"{u}/block-height/980235")
+        if h: get(f"btc-{n}-header.txt", f"{u}/block/{h.decode()}/header")
+        get(f"btc-{n}-blocks.json", f"{u}/blocks/{int(t) - 10}")
 open(f"{out}/LOG.txt", "w").write("\n".join(log) + "\n"); print("\n".join(log))
