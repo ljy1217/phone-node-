@@ -12,7 +12,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions: { contents: write }
     env:
       N2_BASE_DIR: ${{ github.workspace }}
