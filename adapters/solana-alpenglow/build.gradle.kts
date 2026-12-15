@@ -1,4 +1,7 @@
-plugins { kotlin("jvm") }
+plugins {
+    kotlin("jvm")
+    application
+}
 
 kotlin { jvmToolchain(17) }
 
@@ -13,3 +16,5 @@ dependencies {
 }
 
 tasks.test { useJUnitPlatform() }
+
+application { mainClass.set("solana.alpenglow.LiveCheckKt") }

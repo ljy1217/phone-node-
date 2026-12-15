@@ -169,7 +169,7 @@ interface CertificateProvider {
 }
 
 /** Pipe feed format reader. Another provider can be added for getAgBlockFooterCert without core changes. */
-class PipeCertificateProvider : CertificateProvider {
+class PipeCertificateProvider(private val includeSignerList: Boolean = true) : CertificateProvider {
     override fun supports(source: String): Boolean = runCatching {
         val uri = URI(source)
         uri.host.contains("pipe.network", ignoreCase = true) || uri.path.contains("/alpenglow")
@@ -184,7 +184,7 @@ class PipeCertificateProvider : CertificateProvider {
     }
 
     override fun fetch(source: String, slot: Long, get: (String) -> String): AlpenglowCertificate {
-        val root = JsonParser.parseString(get(join(source, "$slot.json?signers=1"))).asJsonObject
+        val root = JsonParser.parseString(get(join(source, if (includeSignerList) "$slot.json?signers=1" else "$slot.json"))).asJsonObject
         val block = root.getAsJsonObject("block") ?: throw IllegalArgumentException("PIPE_BLOCK_MISSING")
         val final = root.getAsJsonObject("finalization") ?: throw IllegalArgumentException("PIPE_FINALIZATION_MISSING")
         val footerSlot = final.longOrNull("carried_by") ?: root.longOrNull("slot") ?: slot
@@ -284,16 +284,25 @@ class SolanaRpcRankMapProvider : RankMapProvider {
     }
 }
 
+/** Holds only rank maps that matched across independent hosts and whose keys passed the curve check. */
+interface RankMapCache {
+    fun load(epoch: Long): RankMap?
+    fun save(map: RankMap)
+}
+
 class SolanaAlpenglowAdapter(
     private val config: SolanaAlpenglowConfig,
     private val http: HttpGetTransport = UrlGetTransport(),
     private val certificateProviders: List<CertificateProvider> = listOf(PipeCertificateProvider()),
-    private val rankMapProviders: List<RankMapProvider> = listOf(PipeVotersRankMapProvider(), SolanaRpcRankMapProvider())
+    private val rankMapProviders: List<RankMapProvider> = listOf(PipeVotersRankMapProvider(), SolanaRpcRankMapProvider()),
+    /** Optional: keeps one cross-checked rank map per epoch, so it is not downloaded on every run. */
+    private val rankMapCache: RankMapCache? = null
 ) : ChainAdapter {
     override val adapterId = "solana-alpenglow"
     private val chainIdentifier: String =
         if (config.expectedCluster == "devnet") SOLANA_DEVNET_CHAIN_ID else SOLANA_CHAIN_ID
-    val evidenceVerifier = SolanaAlpenglowEvidenceVerifier()
+    private var checkedTrustHash: String? = null
+    val evidenceVerifier = SolanaAlpenglowEvidenceVerifier { it == checkedTrustHash }
     private val lock = Any()
     private var cachedTip: CachedTip? = null
     private var pendingSourceFailure: String? = null
@@ -363,7 +372,8 @@ class SolanaAlpenglowAdapter(
             val tip = loadTip()
             val map = loadCrossCheckedRankMap(tip.certificate.epoch, tip.certificate.slot).rankMap
             val trust = trustSnapshot(map)
-            cachedTip = null
+            // With a cache the same tip is verified right away instead of being downloaded twice.
+            if (rankMapCache == null) cachedTip = null
             lastUsage = usage()
             trust
         } catch (e: CrossSourceMismatch) {
@@ -412,6 +422,12 @@ class SolanaAlpenglowAdapter(
     private fun loadCrossCheckedRankMap(epoch: Long, slot: Long): RankMapResult {
         if (config.rankMapSources.map { URI(it).host.lowercase() }.distinct().size < 2)
             throw CrossSourceMismatch("RANK_MAP_SOURCES_NOT_INDEPENDENT")
+        rankMapCache?.load(epoch)?.let { saved ->
+            if (wellFormed(saved, epoch)) {
+                checkedTrustHash = trustSnapshot(saved).canonicalHash()
+                return RankMapResult(saved, config.rankMapSources.map(::fingerprint))
+            }
+        }
         val maps = config.rankMapSources.map { source ->
             val provider = rankMapProviders.firstOrNull { it.supports(source) }
                 ?: throw IllegalArgumentException("NO_RANKMAP_PROVIDER_FOR_SOURCE")
@@ -420,14 +436,23 @@ class SolanaAlpenglowAdapter(
         if (maps.any { (_, map) -> map.cluster != null && map.cluster != config.expectedCluster })
             throw CrossSourceMismatch("RANK_MAP_CLUSTER_MISMATCH")
         val first = maps.first().second
-        val summedStake = first.members.fold(BigInteger.ZERO) { acc, member -> acc + BigInteger.valueOf(member.stake) }
-        if (first.epoch != epoch || first.members.size != first.members.map { it.rank }.distinct().size ||
-            first.members.map { it.rank }.sorted() != first.members.indices.toList() ||
-            first.members.any { it.stake < 0 || it.blsPublicKey.size != 48 || it.votePubkey.isBlank() || it.nodePubkey.isBlank() } ||
-            summedStake != BigInteger.valueOf(first.totalStake))
+        if (!wellFormed(first, epoch))
             throw CrossSourceMismatch("RANK_MAP_SHAPE_MISMATCH")
         if (maps.any { !sameRankMap(first, it.second) }) throw CrossSourceMismatch("RANK_MAP_SOURCE_MISMATCH")
+        if (rankMapCache != null) {
+            val curve = BLS12_381G1.createCurve()
+            first.members.forEach { if (!inSubgroup(BLS12_381Serialization.decompressG1(it.blsPublicKey, curve))) throw CrossSourceMismatch("RANK_MAP_KEY_MISMATCH") }
+            checkedTrustHash = trustSnapshot(first).canonicalHash()
+            rankMapCache.save(first)
+        }
         return RankMapResult(first, maps.map { fingerprint(it.first) })
+    }
+
+    private fun wellFormed(map: RankMap, epoch: Long): Boolean {
+        val summedStake = map.members.fold(BigInteger.ZERO) { acc, member -> acc + BigInteger.valueOf(member.stake) }
+        return map.epoch == epoch && map.members.isNotEmpty() && map.members.map { it.rank }.sorted() == map.members.indices.toList() &&
+            map.members.none { it.stake < 0 || it.blsPublicKey.size != 48 || it.votePubkey.isBlank() || it.nodePubkey.isBlank() } &&
+            summedStake == BigInteger.valueOf(map.totalStake)
     }
 
     private fun fetchText(url: String, requestBody: String? = null): String {
@@ -493,7 +518,10 @@ private class CrossSourceMismatch(val reason: String) : RuntimeException(reason)
 private class UnsupportedCertificate(reason: String) : RuntimeException(reason)
 
 /** Strict custom verification on top of the chain-neutral EvidenceVerifier port. */
-class SolanaAlpenglowEvidenceVerifier : EvidenceVerifier {
+class SolanaAlpenglowEvidenceVerifier(
+    /** True when every key of this exact trust set already passed the (slow) subgroup check. */
+    private val keysChecked: (String) -> Boolean = { false }
+) : EvidenceVerifier {
     override fun supports(evidence: FinalityEvidence): Boolean = evidence is FinalityEvidence.CommitteeSignatures &&
         evidence.chainIdentifier in setOf(SolanaAlpenglowAdapter.SOLANA_CHAIN_ID, SolanaAlpenglowAdapter.SOLANA_DEVNET_CHAIN_ID)
 
@@ -521,14 +549,14 @@ class SolanaAlpenglowEvidenceVerifier : EvidenceVerifier {
         val groups = evidence.signatures.groupBy { it.algorithm }
         val fast = groups["BLS12-381-AGG:NOTAR"]
         if (fast != null && groups.keys == setOf("BLS12-381-AGG:NOTAR")) {
-            val state = verifyAggregate(fast, byKey, evidence.checkpoint, expectedTag = 1, requireBlockId = true)
+            val state = verifyAggregate(fast, byKey, evidence.checkpoint, expectedTag = 1, requireBlockId = true, keysChecked(evidence.committeeHash))
             require(stakeMeetsThreshold(state.stake, total, 4, 5)) { "FAST_FINALIZATION_BELOW_80_PERCENT" }
             val digest = evidenceDigest("multi-source-comparison-only", fast, evidence.committeeHash, evidence.rpcSetHash)
             return EvidenceAssessment(evidence.checkpoint, digest, state.stake.longValueExact(), total.longValueExact(), 4, 5)
         }
         val finalize = groups["BLS12-381-AGG:FINALIZE"]
         if (finalize != null && groups.keys == setOf("BLS12-381-AGG:FINALIZE")) {
-            val state = verifyAggregate(finalize, byKey, evidence.checkpoint, expectedTag = 2, requireBlockId = false)
+            val state = verifyAggregate(finalize, byKey, evidence.checkpoint, expectedTag = 2, requireBlockId = false, keysChecked(evidence.committeeHash))
             require(stakeMeetsThreshold(state.stake, total, 3, 5)) { "SLOW_FINALIZATION_BELOW_60_PERCENT" }
             val digest = evidenceDigest("multi-source-comparison-only", finalize, evidence.committeeHash, evidence.rpcSetHash)
             return EvidenceAssessment(evidence.checkpoint, digest, state.stake.longValueExact(), total.longValueExact(), 3, 5)
@@ -539,7 +567,7 @@ class SolanaAlpenglowEvidenceVerifier : EvidenceVerifier {
     private data class AggregateState(val stake: BigInteger)
 
     private fun verifyAggregate(signatures: List<ProofSignature>, byKey: Map<String, Pair<Int, TrustMember>>,
-                                point: FinalizedPoint, expectedTag: Int, requireBlockId: Boolean): AggregateState {
+                                point: FinalizedPoint, expectedTag: Int, requireBlockId: Boolean, checked: Boolean): AggregateState {
         require(signatures.isNotEmpty()) { "CERTIFICATE_EMPTY" }
         val message = signatures.first().message
         val signature = signatures.first().signature
@@ -552,7 +580,7 @@ class SolanaAlpenglowEvidenceVerifier : EvidenceVerifier {
         val curve = BLS12_381G1.createCurve()
         val pks = signerKeys.map { bytes ->
             val pointKey = BLS12_381Serialization.decompressG1(bytes, curve)
-            require(pointKey.multiply(BLS12_381G1.ORDER).isInfinity) { "BLS_PUBLIC_KEY_NOT_IN_SUBGROUP" }
+            require(checked || inSubgroup(pointKey)) { "BLS_PUBLIC_KEY_NOT_IN_SUBGROUP" }
             pointKey
         }.toTypedArray()
         require(signature.size == 96) { "BLS_SIGNATURE_LENGTH_INVALID" }
@@ -581,6 +609,8 @@ class SolanaAlpenglowEvidenceVerifier : EvidenceVerifier {
         return bytes
     }
 }
+
+private fun inSubgroup(point: org.bouncycastle.math.ec.ECPoint) = !point.isInfinity && point.multiply(BLS12_381G1.ORDER).isInfinity
 
 private fun evidenceDigest(label: String, values: List<ProofSignature>, committeeHash: String, rpcHash: String): String {
     val raw = values.flatMap { listOf(it.algorithm.toByteArray(), it.publicKey, it.message, it.signature) }

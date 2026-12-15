@@ -1,0 +1,32 @@
+name: live
+# Checks all three chains against real public servers.
+on:
+  push:
+    branches: [main, 'dev/**']
+    paths: ['core/**', 'adapters/**', '.github/workflows/live.yml']
+  workflow_dispatch:
+concurrency: { group: 'live-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      S1: https://blockstream.info/api
+      S2: https://mempool.space/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Bitcoin
+        if: always()
+        run: |
+          T=$(curl -sf $S1/blocks/tip/height); H=$((T-40))
+          A=$(curl -sf $S1/block-height/$H); B=$(curl -sf $S2/block-height/$H); [ "$A" = "$B" ]
+          ./gradlew -q --no-daemon :adapters:bitcoin-pow:run --args="$S1 $S2 $H $A" | tee /tmp/btc.txt; grep -q 'LIVE STATUS VERIFIED' /tmp/btc.txt
+      - name: Ethereum
+        if: always()
+        run: ./gradlew -q --no-daemon :adapters:ethereum-sync-committee:run
+      - name: Solana
+        if: always()
+        run: ./gradlew -q --no-daemon :adapters:solana-alpenglow:run

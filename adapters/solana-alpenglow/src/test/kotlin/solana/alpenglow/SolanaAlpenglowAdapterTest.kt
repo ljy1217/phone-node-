@@ -122,6 +122,37 @@ class SolanaAlpenglowAdapterTest {
         assertEquals(beforeBusy + 3, waits.size)
     }
 
+    @Test fun `saved rank map avoids repeat downloads and still rejects changed signatures`() {
+        val cache = object : RankMapCache {
+            var saved: RankMap? = null
+            override fun load(epoch: Long) = saved?.takeIf { it.epoch == epoch }
+            override fun save(map: RankMap) { saved = map }
+        }
+        val transport = FixtureTransport(certificate, pipeRankMap, rpcRankMap)
+        val signatures = SignatureVerifier { _, _, _, _ -> false }
+        val first = SolanaLive.check(transport, cache, 0, signatures)
+        assertEquals(ResultStatus.VERIFIED, first.result.status, first.result.reasons.toString())
+        assertEquals(3, transport.rankMapReads)
+        val second = SolanaLive.check(transport, cache, 478807912, signatures)
+        assertEquals(ResultStatus.VERIFIED, second.result.status, second.result.reasons.toString())
+        assertEquals(3, transport.rankMapReads)
+        assertEquals(listOf(SolanaLive.NO_NEW), SolanaLive.check(transport, cache, 478807913, signatures).result.reasons)
+        assertEquals(listOf("CHECKPOINT_ROLLBACK"), SolanaLive.check(transport, cache, 478807914, signatures).result.reasons)
+        val changed = FixtureTransport(certificate.replace("b3eac662813816a66bc8ea23076b71ee", "03eac662813816a66bc8ea23076b71ee"), pipeRankMap, rpcRankMap)
+        assertNotEquals(ResultStatus.VERIFIED, SolanaLive.check(changed, cache, 0, signatures).result.status)
+    }
+
+    @Test fun `damaged saved rank map is replaced by a fresh cross check`() {
+        val cache = object : RankMapCache {
+            var saves = 0
+            override fun load(epoch: Long) = RankMap(epoch, 5, listOf(RankMember(0, "v", "n", ByteArray(48), 4)))
+            override fun save(map: RankMap) { saves++ }
+        }
+        val transport = FixtureTransport(certificate, pipeRankMap, rpcRankMap)
+        assertEquals(ResultStatus.VERIFIED, SolanaLive.check(transport, cache, 0, SignatureVerifier { _, _, _, _ -> false }).result.status)
+        assertTrue(cache.saves >= 1)
+    }
+
     private fun adapter(http: HttpGetTransport) = SolanaAlpenglowAdapter(
         SolanaAlpenglowConfig(
             certificateSources=listOf(base),
