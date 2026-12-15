@@ -56,9 +56,11 @@ internal object ReasonText {
         reason == "BATTERY_LOW" -> "배터리가 부족해 멈췄습니다."
         reason == "RUN_LIMIT_5_MINUTES" -> "5분 제한으로 멈췄습니다."
         reason == "WORK_CANCELLED" -> "안드로이드가 작업을 미뤘습니다."
+        reason.contains("PIPE_") -> "갓 나온 블록이라 다음에 다시 봅니다."
+        reason.contains("PART_CRASHED") || reason.contains("LIMIT") -> "부품이 제한을 넘어 멈췄습니다."
         reason.contains("MISMATCH") || reason.contains("DISAGREEMENT") || reason.contains("ROLLBACK") -> "출처 값이 서로 달라 거부했습니다."
         reason.contains("NOT_AT_SAME_SLOT") || reason.contains("TIP_SOURCES") -> "출처끼리 아직 맞지 않아 다음에 다시 봅니다."
-        reason.contains("HTTP") || reason.contains("Unable to resolve") || reason.contains("timeout", true) || reason.contains("connect", true) -> "공개 서버 응답이 없어 다음에 다시 봅니다."
+        reason.contains("HTTP") || reason.contains("CANCELLED") || reason.contains("Unable to resolve") || reason.contains("timeout", true) || reason.contains("connect", true) -> "공개 서버 응답이 없어 다음에 다시 봅니다."
         reason.contains("KEYSTORE") -> "이 휴대폰의 안전한 열쇠를 쓸 수 없습니다."
         else -> "확인하지 못했습니다: ${reason.take(40)}"
     }

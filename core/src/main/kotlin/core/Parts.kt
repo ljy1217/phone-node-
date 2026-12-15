@@ -16,7 +16,7 @@ enum class PartKind { CHAIN, INDUSTRY }
 
 data class PartInfo(
     val id: String, val name: String, val kind: PartKind, val version: Int,
-    /** Written into every record, e.g. "bitcoin-mainnet"; two parts may not share one. */
+    /** Written into every record, so a record always says which network or log it is about; two parts may not share one. */
     val domain: String,
     /** The only servers this part may contact. */
     val hosts: Set<String>,

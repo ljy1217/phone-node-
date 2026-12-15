@@ -18,7 +18,7 @@ object SolanaLive {
               pause: (Long) -> Unit = { Thread.sleep(it) }, part: PartInfo? = null): Outcome {
         val first = once(http, cache, lastHeight, signatures, part)
         // The newest block is sometimes listed a moment before its certificate is published.
-        if (first.result.reasons.none { it.contains("PIPE_FINALIZATION_MISSING") }) return first
+        if (first.result.reasons.none { it.contains("PIPE_FINALIZATION_MISSING") || it.contains("PIPE_BLOCK_MISSING") }) return first
         pause(2_000)
         return once(http, cache, lastHeight, signatures, part).let { it.copy(bytes = it.bytes + first.bytes) }
     }

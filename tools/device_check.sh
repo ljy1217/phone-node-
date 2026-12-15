@@ -5,6 +5,7 @@ adb logcat -c
 (cd android && ./gradlew --no-daemon --console=plain -Pbench connectedBenchAndroidTest); R=$?
 adb logcat -d -s POND:I | grep -o 'SHOT DEVICE.*'
 (cd android && ./gradlew --no-daemon --console=plain -q -Pbench installBench)
+adb shell svc wifi enable; for i in $(seq 1 30); do adb shell dumpsys connectivity | grep -q "WIFI.*CONNECTED" && break; sleep 2; done
 adb logcat -c
 adb shell am start -W -n $P/.StatusActivity
 sleep 60
