@@ -631,7 +631,8 @@ private fun decodeBitmap(bitmap: ByteArray, expectedRanks: Int): List<Int> {
     val version = bitmap[0].toInt() and 255
     require(version == 0) { "BITMAP_VERSION_UNSUPPORTED:$version" }
     val count = (bitmap[1].toInt() and 255) or ((bitmap[2].toInt() and 255) shl 8)
-    require(count == expectedRanks) { "BITMAP_RANK_COUNT_MISMATCH" }
+    // The bitmap ends at the highest rank that signed, so it may be shorter than the validator list.
+    require(count in 1..expectedRanks) { "BITMAP_RANK_COUNT_MISMATCH" }
     val neededBytes = (count + 7) / 8
     require(bitmap.size == 3 + neededBytes) { "BITMAP_LENGTH_MISMATCH" }
     if (count % 8 != 0 && neededBytes > 0) {

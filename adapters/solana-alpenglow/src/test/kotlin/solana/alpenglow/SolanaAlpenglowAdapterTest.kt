@@ -142,15 +142,31 @@ class SolanaAlpenglowAdapterTest {
         assertNotEquals(ResultStatus.VERIFIED, SolanaLive.check(changed, cache, 0, signatures).result.status)
     }
 
+    @Test fun `real certificate whose last ranked validator did not sign verifies`() {
+        val shortCertificate = resource("vectors/pipe-mainnet-slot-481700849.json")
+        val voters = resource("vectors/pipe-voters-epoch-1115.json")
+        val http = object : RpcJsonTransport {
+            override fun get(url: String, timeoutSeconds: Long, maxBytes: Long) = RpcResponse(200, when {
+                url.endsWith("/index.json") -> """{"cluster":"mainnet-beta","newest_finalized":{"slot":481700849,"block_id":"5bewLSFWTqaYiLjhkFa8LPK6uPkHUXVs4KLUwa4FmZnt"}}"""
+                url.contains("/voters/") -> voters
+                else -> shortCertificate
+            }.toByteArray())
+            override fun post(url: String, jsonBody: String, timeoutSeconds: Long, maxBytes: Long) =
+                RpcResponse(200, resource("vectors/official-rankmap-epoch-1115.json").toByteArray())
+        }
+        val r = SolanaLive.check(http, null, 0, SignatureVerifier { _, _, _, _ -> false })
+        assertEquals(ResultStatus.VERIFIED, r.result.status, r.result.reasons.toString())
+    }
+
     @Test fun `damaged saved rank map is replaced by a fresh cross check`() {
         val cache = object : RankMapCache {
-            var saves = 0
-            override fun load(epoch: Long) = RankMap(epoch, 5, listOf(RankMember(0, "v", "n", ByteArray(48), 4)))
-            override fun save(map: RankMap) { saves++ }
+            var saved = RankMap(1108, 5, listOf(RankMember(0, "v", "n", ByteArray(48), 4)))
+            override fun load(epoch: Long) = saved
+            override fun save(map: RankMap) { saved = map }
         }
         val transport = FixtureTransport(certificate, pipeRankMap, rpcRankMap)
         assertEquals(ResultStatus.VERIFIED, SolanaLive.check(transport, cache, 0, SignatureVerifier { _, _, _, _ -> false }).result.status)
-        assertTrue(cache.saves >= 1)
+        assertEquals(646, cache.saved.members.size)
     }
 
     private fun adapter(http: HttpGetTransport) = SolanaAlpenglowAdapter(
