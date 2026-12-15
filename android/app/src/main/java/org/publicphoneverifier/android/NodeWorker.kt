@@ -87,6 +87,7 @@ internal class NodeWorker(app: Context, params: WorkerParameters) : CoroutineWor
                 before.charging, after.charging, "${outcome.name}:$reason", chain.name, (Process.getElapsedCpuTime() - startCpu).coerceAtLeast(0), height)
             runCatching { MeasurementStore(applicationContext).append(run) }
             status.finish(chain, outcome, reason, height, run)
+            android.util.Log.i("POND", "SHOT RUN $chain $outcome $reason height=$height bytes=${run.receivedBytes} cpuMs=${run.cpuMillis} ms=${run.durationMillis}")
         }
         return !stopped
     }

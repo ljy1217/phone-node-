@@ -60,33 +60,36 @@ internal class DeviceSigner(private val context: Context) {
         val hardware = if (Build.VERSION.SDK_INT >= 31) when (info.securityLevel) {
             KeyProperties.SECURITY_LEVEL_STRONGBOX -> "StrongBox"
             KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "TEE"
-            else -> error("HARDWARE_KEYSTORE_REQUIRED")
-        } else if (info.isInsideSecureHardware) "TEE/StrongBox (세부 구분 API 없음)" else error("HARDWARE_KEYSTORE_REQUIRED")
+            else -> softwareOnly()
+        } else if (info.isInsideSecureHardware) "보안 칩 (TEE/StrongBox)" else softwareOnly()
         return hardware
     }
+
+    private fun softwareOnly(): String =
+        if (context.resources.getBoolean(R.bool.allow_software_key)) "소프트웨어 (시험용)" else error("HARDWARE_KEYSTORE_REQUIRED")
 
     @Synchronized private fun ensureKey() {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (ks.containsAlias(alias)) return
-        val identity = AppSigningIdentityProvider.current(context)
-        if (Build.VERSION.SDK_INT >= 28) {
-            try { generate(true, identity.challenge) }
-            catch (_: Exception) {
-                val retryStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                if (retryStore.containsAlias(alias)) retryStore.deleteEntry(alias)
-                generate(false, identity.challenge)
+        val challenge = AppSigningIdentityProvider.current(context).challenge
+        // Best protection first. Some phones refuse key certificates; they still get a hardware key.
+        val choices = listOfNotNull(if (Build.VERSION.SDK_INT >= 28) true to challenge else null, false to challenge, false to null)
+        var failure: Exception? = null
+        for ((strongBox, proof) in choices) {
+            try { generate(strongBox, proof); failure = null; break } catch (e: Exception) {
+                failure = e
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null); if (containsAlias(alias)) deleteEntry(alias) }
             }
-        } else {
-            generate(false, identity.challenge)
         }
+        failure?.let { throw IllegalStateException("KEYSTORE_KEY_CREATION_FAILED", it) }
         hardwareKind() // refuse software-only keys
     }
 
-    private fun generate(strongBox: Boolean, challenge: ByteArray) {
+    private fun generate(strongBox: Boolean, challenge: ByteArray?) {
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
-            .setAttestationChallenge(challenge)
+            .apply { if (challenge != null) setAttestationChallenge(challenge) }
             .apply { if (strongBox && Build.VERSION.SDK_INT >= 28) setIsStrongBoxBacked(true) }
             .build()
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply { initialize(spec); generateKeyPair() }

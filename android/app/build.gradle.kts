@@ -12,10 +12,12 @@ android {
         targetSdk = 35
         versionCode = 10
         versionName = "1.0"
+        // Phones must have a hardware-backed key. Only the emulator test build (bench) turns this on.
+        resValue("bool", "allow_software_key", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // Same speed settings as the released app, signed with the test key; used only on the GitHub emulator.
-    buildTypes.create("bench") { initWith(getByName("release")); signingConfig = signingConfigs.getByName("debug"); matchingFallbacks += "release" }
+    buildTypes.create("bench") { initWith(buildTypes.getByName("release")); resValue("bool", "allow_software_key", "true"); signingConfig = signingConfigs.getByName("debug"); matchingFallbacks += "release" }
     if (providers.gradleProperty("bench").isPresent) testBuildType = "bench"
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

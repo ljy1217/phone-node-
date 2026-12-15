@@ -103,6 +103,8 @@ class PondTest {
         assertEquals(setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.WAKE_LOCK", "android.permission.RECEIVE_BOOT_COMPLETED"), system)
     }
 
+    @Test fun softwareKeysAreRefusedOutsideTheEmulatorBuild() = assertFalse(context.resources.getBoolean(R.bool.allow_software_key))
+
     @Test fun eachChainKeepsItsOwnRecordAndRefusesRollback() {
         fun store(c: ChainChoice) = RecordStore(context, c) { _, _ -> true }
         store(ChainChoice.SOLANA).save(record(100, "solana:mainnet-beta"), byteArrayOf(1), "TEE", 1)
