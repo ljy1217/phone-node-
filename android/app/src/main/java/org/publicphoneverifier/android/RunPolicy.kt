@@ -3,6 +3,8 @@ package org.publicphoneverifier.android
 internal object RunPolicy {
     const val MIN_INTERVAL_MINUTES = 15L
     const val MAX_RUN_MS = 5 * 60 * 1000L
+    /** One slow chain must not use up the time of the others. */
+    const val CHAIN_LIMIT_MS = 60 * 1000L
     const val POLL_MS = 10 * 1000L
     const val MAX_TEMP_C = 40
 

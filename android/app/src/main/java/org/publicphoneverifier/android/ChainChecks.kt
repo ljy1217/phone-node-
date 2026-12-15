@@ -40,7 +40,7 @@ internal class ChainChecks(private val context: Context, private val metrics: Ht
     private fun bitcoin(): ChainOutcome {
         val settings = NodePreferences.bitcoin(context)
         val span = NodePreferences.bitcoinSpan(context)
-        val config = bitcoin.BitcoinLiveConfig(settings.sources, settings.checkpoint.height, settings.checkpoint.hash, 6, span, 2_000_000L, 10L)
+        val config = bitcoin.BitcoinLiveConfig(withSpare(settings.sources), settings.checkpoint.height, settings.checkpoint.hash, 6, span, 2_000_000L, 10L)
         val adapter = bitcoin.BitcoinLiveAdapter(config, { url, timeout, max ->
             metrics.requestStarted()
             bitcoin.UrlGetTransport.get(url, timeout, max).also { metrics.responseReceived(it.body.size) }
@@ -50,6 +50,11 @@ internal class ChainChecks(private val context: Context, private val metrics: Ht
         if (result.reasons.any { it.contains("LIMIT") }) NodePreferences.setBitcoinSpan(context, span / 2)
         else if (result.status == ResultStatus.VERIFIED && span < 2016) NodePreferences.setBitcoinSpan(context, span * 2)
         return ChainOutcome(result) { CheckpointStore(context).advanceAfterVerified(it) }
+    }
+
+    private fun withSpare(sources: List<String>): List<String> {
+        fun host(url: String) = java.net.URI(url).host.lowercase()
+        return if (sources.any { host(it) == host(BitcoinDefaults.SPARE) }) sources else sources + BitcoinDefaults.SPARE
     }
 
     private fun ethereum(): ChainOutcome {

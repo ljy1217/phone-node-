@@ -56,6 +56,23 @@ class BitcoinBatchTest {
         assertTrue(adapter.dataUsage().bytes < 1_200_000, "bytes=${adapter.dataUsage().bytes}")
     }
 
+    @Test fun spareSourceIsAskedOnlyWhenAnotherDoesNotAnswer() {
+        val three = sources + "https://three.example/api"
+        fun check(down: String?): Pair<ResultStatus, Set<String>> {
+            val server = Server(40); val asked = LinkedHashSet<String>()
+            val http = HttpGetTransport { url, timeout, max ->
+                val host = url.substringAfter("https://").substringBefore('.'); asked += host
+                if (host == down) RpcResponse(503, ByteArray(0)) else server.get(url, timeout, max)
+            }
+            val adapter = BitcoinLiveAdapter(BitcoinLiveConfig(three, base, baseHash), http)
+            val trust = TrustSnapshot(0, emptyList(), checkpoint = FinalizedPoint(base, baseHash), chainIdentifier = BitcoinLiveAdapter.MAINNET_CHAIN_ID)
+            return VerificationEngine(JvmEd25519Verifier(), evidenceVerifiers = listOf(BitcoinWorkHeadersEvidenceVerifier())).verify(adapter, trust).status to asked
+        }
+        assertEquals(ResultStatus.VERIFIED to setOf("one", "two"), check(null))
+        assertEquals(ResultStatus.VERIFIED to setOf("one", "two", "three"), check("one"))
+        assertEquals(ResultStatus.VERIFIED to setOf("one", "two", "three"), check("two"))
+    }
+
     @Test fun constructorsUsedByTheAndroidBridgeStayAvailable() {
         assertNotNull(BitcoinLiveConfig::class.java.getConstructor(List::class.java, java.lang.Long.TYPE, String::class.java,
             Integer.TYPE, Integer.TYPE, java.lang.Long.TYPE, java.lang.Long.TYPE))

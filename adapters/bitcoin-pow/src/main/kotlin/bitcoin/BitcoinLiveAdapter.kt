@@ -69,15 +69,20 @@ object UrlGetTransport : HttpGetTransport {
         connection.requestMethod = "GET"
         connection.setRequestProperty("Accept", "text/plain")
         connection.setRequestProperty("User-Agent", "PublicPhoneVerifier/BitcoinHeaders")
+        // Connect timeouts apply per address, so a blocked server could hold a run for minutes without this.
+        val deadline = DEADLINES.schedule({ connection.disconnect() }, timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
         return try {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = if (stream == null) ByteArray(0) else stream.use { readBounded(it, maxBytes) }
             RpcResponse(status, body)
         } finally {
+            deadline.cancel(false)
             connection.disconnect()
         }
     }
+
+    private val DEADLINES = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "bitcoin-deadline").apply { isDaemon = true } }
 
     internal fun readBounded(stream: InputStream, maxBytes: Long): ByteArray {
         val out = ByteArrayOutputStream(minOf(maxBytes, 8192).toInt())
@@ -120,8 +125,9 @@ class BitcoinLiveAdapter @JvmOverloads constructor(
     @Synchronized override fun latestFinalized(): FinalizedPoint {
         resetRun()
         val tips = mutableMapOf<Int, Long>()
+        // Two answering sources are compared; a third one is a spare, asked only when an earlier one does not answer.
         config.sources.indices.forEach { index ->
-            runCatching { tips[index] = get(config.sources[index], "/blocks/tip/height").trim().toLong() }
+            if (tips.size < 2) runCatching { tips[index] = get(config.sources[index], "/blocks/tip/height").trim().toLong() }
         }
         require(tips.size >= 2) { "TWO_TIP_SOURCES_REQUIRED" }
         val orderedTips = tips.values.sorted()

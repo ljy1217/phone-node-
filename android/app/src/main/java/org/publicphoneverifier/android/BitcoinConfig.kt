@@ -18,6 +18,7 @@ internal data class BitcoinSettings(val sources: List<String>, val checkpoint: C
 internal object BitcoinDefaults {
     const val SOURCE_ONE = "https://blockstream.info/api"
     const val SOURCE_TWO = "https://mempool.space/api"
+    const val SPARE = "https://mempool.emzy.de/api"
     const val CHECKPOINT_HEIGHT = 980235L
     const val CHECKPOINT_HASH = "000000000000000000009ddf759708b0f22b5b6619590702f2ef2dc229310920"
     const val CHECKPOINT_SOURCE = "blockstream.info와 mempool.space가 같은 해시를 돌려주고 작업증명 연결까지 확인, 2026-12-15"

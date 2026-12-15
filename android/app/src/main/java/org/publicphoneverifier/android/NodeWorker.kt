@@ -58,6 +58,7 @@ internal class NodeWorker(app: Context, params: WorkerParameters) : CoroutineWor
             while (finished == null) {
                 val stop = stopReason(cycleStart)
                 if (stop != null) { reason = stop; stopped = true; break }
+                if (SystemClock.elapsedRealtime() - startElapsed >= RunPolicy.CHAIN_LIMIT_MS) { outcome = RunOutcome.FAILED; reason = "CHAIN_TIMEOUT_60_SECONDS"; break }
                 finished = withTimeoutOrNull(RunPolicy.POLL_MS) { done.await() }
             }
             if (finished != null) {
@@ -79,7 +80,7 @@ internal class NodeWorker(app: Context, params: WorkerParameters) : CoroutineWor
             outcome = RunOutcome.FAILED
             reason = t.message ?: t.javaClass.simpleName
         } finally {
-            if (stopped) checks.cancel()
+            checks.cancel()
             pool.shutdownNow()
             val after = battery()
             val run = ExecutionMeasurement(startedAt, maxOf(startedAt, System.currentTimeMillis()), (SystemClock.elapsedRealtime() - startElapsed).coerceAtLeast(0),
