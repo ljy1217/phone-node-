@@ -26,13 +26,3 @@ jobs:
           import json; p='trust-snapshot.json'; s=json.load(open(p)); s['humanReviewed']=True
           json.dump(s,open(p,'w')); print('members',len(s['members']),'epoch',s['epoch'])
           PY
-      - name: Live end-to-end verification
-        if: false
-        run: |
-          cat > live-config.json <<JSON
-          {"endpoints":[{"id":"rpc-a","url":"$RPC_A"},{"id":"rpc-b","url":"$RPC_B"}],
-           "trustSnapshotFile":"$PWD/trust-snapshot.json","scanLagSlots":32,"scanMaxSlots":64,
-           "maxStakeDeltaPercent":5,"dataLimitBytes":20971520,"timeoutSeconds":15}
-          JSON
-          ./gradlew -q --no-daemon :adapters:solana-compatible:run --args="$PWD/live-config.json" | tee live-result.json
-          python3 -c "import json;r=json.load(open('live-result.json'));print('LIVE STATUS',r['status'],'bytes',r.get('dataUsageBytes'));print('REASONS',r['reasons'][:8])"

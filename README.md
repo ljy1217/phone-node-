@@ -8,7 +8,6 @@
 | `adapters/bitcoin-pow` | 비트코인 작업증명 헤더 확인 |
 | `adapters/ethereum-sync-committee` | 이더리움 동기화 위원회 서명 확인 |
 | `adapters/solana-alpenglow` | 솔라나 확정 증명서 확인 |
-| `adapters/solana-compatible` | 옛 솔라나 방식. **현재 사용 불가**, 앱에 들어가지 않음 |
 | `adapters/signed-log` | 산업용 견본: 서명된 기기 기록 확인 |
 | `testkit` | 모든 부품이 통과해야 하는 공통 공격 시험 |
 | `android` | 폰드 앱 |

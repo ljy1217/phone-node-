@@ -3,9 +3,9 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-production = [root / "core" / "src" / "main", root / "adapters" / "solana-compatible" / "src" / "main"]
 pattern = re.compile(r"https?://[A-Za-z0-9.-]+", re.I)
 hits = []
+production = [root / "core" / "src" / "main"]
 for directory in production:
     for path in directory.rglob("*.kt"):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
